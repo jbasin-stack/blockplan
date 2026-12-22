@@ -58,7 +58,7 @@ const Layout = (() => {
         layoutOptions: {
           ...BASE,
           'elk.layered.spacing.nodeNodeBetweenLayers': tagged.size ? '230' : '90',
-          'elk.layered.spacing.edgeNodeBetweenLayers': tagged.size ? '150' : ifs ? '100' : '34',
+          'elk.layered.spacing.edgeNodeBetweenLayers': tagged.size || up ? '160' : ifs ? '120' : '34',
         },
         children: secs.map(s => ({
           id: 's:' + s.id,
