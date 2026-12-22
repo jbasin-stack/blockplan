@@ -1,0 +1,7 @@
+node_modules/
+dist/
+ui/editor.js
+__pycache__/
+*.log
+.env
+.DS_Store
