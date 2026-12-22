@@ -157,10 +157,10 @@
       const [, , what, id, act] = p.split('?')[0].split('/'),
         me = cur,
         s = me.S[id];
+      if (what === 'propose')
+        throw new Error('This is the demo, so no map is drawn. In the app, Claude reads your project first.');
       if (what === 'files') return { files: Object.keys(cur.files).sort() };
       if (what === 'file') {
-        if (/\/propose$/.test(p))
-          throw new Error(
             'This is the demo, so no map is drawn. In the app, Claude reads your project first.',
           );
         if (body) {
