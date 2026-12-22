@@ -2123,8 +2123,6 @@ const WIRES = (() => {
         throw new Error('This is the demo, so no map is drawn. In the app, Claude reads your project first.');
       if (what === 'files') return { files: Object.keys(cur.files).sort() };
       if (what === 'file') {
-            'This is the demo, so no map is drawn. In the app, Claude reads your project first.',
-          );
         if (body) {
           (body.where !== 'main' ? (cur.over[body.where] ||= {}) : cur.files)[body.path] = body.text;
           for (const b of cur.map.blocks) if (b.preview === body.path) bump(b.id);
