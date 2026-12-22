@@ -1545,6 +1545,7 @@
       if (e.end !== undefined) T?.write(`\x1b[90mClaude Code closed.\x1b[0m\r\n`);
       return;
     }
+    news = true;
     if (e.type === 'page') return openPage(e.url, e.name);
     if (e.type === 'run') {
       P.guide.run = e.run;
@@ -1564,12 +1565,19 @@
     later();
   }
   // The map can change several times in one step, so ask for the finished one.
+  // News that arrives while the answer is on its way is newer than the answer, so ask once more.
+  let asking = false,
+    news = false;
   const refresh = async () => {
-    const s = await api('open', { root: P.root }).catch(() => null);
-    if (s && s.id === P.id) {
-      Object.assign(P, s);
+    if (asking) return void (news = true);
+    asking = true;
+    do {
+      news = false;
+      const s = await api('open', { root: P.root }).catch(() => null);
+      if (s && s.id === P.id) Object.assign(P, s);
       later();
-    }
+    } while (news);
+    asking = false;
   };
 
   // ---------------------------------------------------------------- the window
