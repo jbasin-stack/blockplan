@@ -34,7 +34,12 @@ async function launch() {
       '--user-data-dir=' + path.join(home, 'user'),
       ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     ],
-    env: { ...process.env, BLOCKPLAN_CLAUDE: path.join(__dirname, 'fake-claude.js'), FAKE_LOG: log },
+    env: {
+      ...process.env,
+      BLOCKPLAN_CLAUDE: path.join(__dirname, 'fake-claude.js'),
+      FAKE_LOG: log,
+      FAKE_DRAW: '1500',
+    },
   });
   page = await app.firstWindow();
   page.on('pageerror', e => errors.push(e.message));
@@ -223,6 +228,56 @@ const eventually = async (check, what) => {
     await page.click('#pn .ft .btn.a');
     await page.click('text=I trust it');
     await status('Has a question');
+  });
+  await step('shows a picture as a picture, whatever the map calls it', async () => {
+    const dir = path.join(home, 'mislabeled');
+    fs.mkdirSync(path.join(dir, '.blockplan'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'docs/images/find.png'), path.join(dir, 'shot.png'));
+    fs.writeFileSync(path.join(dir, 'data.bin'), Buffer.from([1, 0, 2, 0, 3]));
+    const block = (id, group, preview) => ({ id, name: id, group, kind: 'code', preview, files: [preview] });
+    fs.writeFileSync(
+      path.join(dir, '.blockplan/map.json'),
+      JSON.stringify({
+        name: 'Mislabeled',
+        groups: ['a', 'b'].map(id => ({ id, name: id })),
+        blocks: [block('pic', 'a', 'shot.png'), block('bin', 'b', 'data.bin')],
+        links: [{ from: 'pic', to: 'bin', label: 'pixels' }],
+      }),
+    );
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    }, dir);
+    await page.click('.proj');
+    await page.click('text=Open folder');
+    await page.waitForSelector('[data-b=pic] .th img');
+    await page.waitForSelector('[data-b=bin] .th >> text=No picture for .bin files yet');
+    assert.match(await page.innerText('.lb'), /[→←↓↑] pixels/);
+    assert.match(await page.innerText('#key'), /color of the group/);
+  });
+  await step('opens a block for a screen reader', async () => {
+    await page.waitForTimeout(1600);
+    await page.evaluate(() => document.querySelector('[data-b=pic]').click());
+    await page.waitForSelector('#pn');
+    assert.match(await page.innerText('#key'), /Goes out of pic/);
+  });
+  await step('shows a redraw working, then finished', async () => {
+    const dir = path.join(home, 'no map');
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'main.py'), 'print(1)\n');
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+    }, dir);
+    await page.click('.proj');
+    await page.click('text=Open folder');
+    await page.click('text=Redraw with Claude');
+    await page.click('text=I trust it');
+    await page.waitForSelector('#hint >> text=2 files read');
+    await page.click('#hint >> text=Stop');
+    await page.waitForSelector('text=Your map is unchanged');
+    await page.click('text=Redraw with Claude');
+    await page.waitForSelector('#hint >> text=Reading site/index.html');
+    await page.waitForSelector('text=Claude drew a new map with 1 block.');
+    assert.equal(await page.locator('#hint').count(), 0);
   });
   await step('no errors in the window', async () => assert.deepEqual(errors, []));
   await app.evaluate(({ dialog }) => {

@@ -13,7 +13,7 @@
 Blockplan is a desktop IDE for products with more than one kind of part. Open a project folder and it becomes a map: the web page, the 3D-printed case, the schematic, the firmware and the budget, each shown as the real file. Put a [Claude Code](https://code.claude.com/docs) agent on any block, watch its work appear, and approve what you like.
 
 > [!NOTE]
-> **In development.** Automated tests run on Linux, Windows and macOS, but nobody has used Blockplan by hand on Windows or macOS yet. If you do, please [open an issue](https://github.com/jbasin-stack/blockplan/issues) and say how it went.
+> **In development.** Automated tests run on Linux, Windows and macOS. It has had very little use by hand on Windows and none on macOS. If you try it, please [open an issue](https://github.com/jbasin-stack/blockplan/issues) and say how it went.
 
 ## What it does
 
@@ -48,7 +48,7 @@ There's also a code editor, agents that take messages mid-task, checks that run 
 
 ## Install
 
-There's no download yet, so you run it from source.
+There's no download yet, so you build it on your computer. That takes a few minutes.
 
 **1. Get the tools.** You need [Node 22 or newer](https://nodejs.org), [git](https://git-scm.com) and [Claude Code](https://code.claude.com/docs/en/setup).
 
@@ -84,18 +84,20 @@ curl -fsSL https://claude.ai/install.sh | bash
 
 **2. Sign in to Claude Code.** Open a new terminal, run `claude`, and follow the prompts. It needs a paid Claude plan or an API key.
 
-**3. Get Blockplan and start it.**
+**3. Get Blockplan and install it.** Close it first if it's open.
 
 ```sh
 git clone https://github.com/jbasin-stack/blockplan
 cd blockplan
 npm install
-npm start
+npm run install-app
 ```
+
+On Windows this adds Blockplan to the desktop and the Start menu, on macOS to your Applications folder, and on Linux to the applications menu. It needs no administrator rights. If PowerShell says running scripts is disabled, type `npm.cmd` in place of `npm`.
 
 **4. Try it.** Choose **Try the example**, click a block, and tell its agent what to do.
 
-To update later, run `git pull` and `npm install`. To build a standalone app for your system, run `npm run package` and look in `dist/`.
+To update later, close Blockplan and run `git pull`, `npm install` and `npm run install-app`. To run it without installing, use `npm start`.
 
 ## How it works
 

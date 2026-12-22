@@ -220,16 +220,16 @@ const WIRES = (() => {
         return `L${u[0]} ${u[1]}Q${p[0]} ${p[1]} ${v[0]} ${v[1]}`;
       })
       .join('');
-  const middle = l => {
-    let w = [0, 0];
-    for (let i = 1; i < l.length; i++) {
-      const [a, b] = [l[i - 1], l[i]],
-        d = Math.hypot(b[0] - a[0], b[1] - a[1]) * (a[1] === b[1] ? 1.6 : 1);
-      if (d > w[0]) w = [d, i];
-    }
-    const a = l[w[1] - 1],
-      b = l[w[1]];
-    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, a[1] === b[1]];
-  };
-  return { route, path, middle };
+  // the straight parts of a line, best place for a label first: [start, end, is it level, does it run right or down]
+  const stretches = l =>
+    l
+      .slice(1)
+      .map((b, i) => {
+        const a = l[i],
+          flat = a[1] === b[1];
+        return [a, b, flat, flat ? b[0] > a[0] : b[1] > a[1]];
+      })
+      .sort((p, q) => size(q) - size(p));
+  const size = ([a, b, flat]) => Math.hypot(b[0] - a[0], b[1] - a[1]) * (flat ? 1.6 : 1);
+  return { route, path, stretches };
 })();

@@ -28,3 +28,14 @@ jobs:
         run: xvfb-run -a npm run test:app
       - if: runner.os != 'Linux'
         run: npm run test:app
+      # what people install: build it, add the shortcuts, then run the same checks on the installed app
+      - run: npm run install-app
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Blockplan.lnk")
+          if (-not (Test-Path $l.TargetPath)) { throw "The shortcut points nowhere: $($l.TargetPath)" }
+          $env:BLOCKPLAN_APP = $l.TargetPath
+          npm run test:app
+      - if: runner.os == 'macOS'
+        run: BLOCKPLAN_APP="$HOME/Applications/Blockplan.app/Contents/MacOS/Blockplan" npm run test:app

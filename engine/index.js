@@ -194,7 +194,11 @@ function start({ data, claude, port = 0, onNeed } = {}) {
         p.trust();
         return send(200, {});
       }
-      if (what === 'propose' && post) return send(200, { map: await p.propose() });
+      if (what === 'propose' && post) {
+        if (!body.stop) return send(200, await p.propose());
+        p.stopDrawing?.();
+        return send(200, {});
+      }
       if (what === 'git' && post) {
         await p.setupGit();
         return send(200, { ok: p.gitOk, why: p.gitWhy, branch: p.branch });
@@ -234,6 +238,7 @@ function start({ data, claude, port = 0, onNeed } = {}) {
         close: () => {
           clearInterval(tick);
           for (const p of eng.projects.values()) for (const i in p.procs) p.stop(i);
+          for (const p of eng.projects.values()) p.stopDrawing?.();
           for (const c of eng.clients) c.end();
           server.close();
         },

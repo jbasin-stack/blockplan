@@ -457,6 +457,7 @@ class Project {
       root: this.root,
       map: this.map,
       drawn: this.drawn,
+      drawing: this.drawing || null,
       warn: this.mapError || '',
       git: { ok: this.gitOk, why: this.gitWhy, branch: this.branch },
       key: this.key,

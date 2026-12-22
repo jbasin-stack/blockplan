@@ -238,6 +238,7 @@ test('checks, files, maps', async () => {
   );
   r = await call(`p/${id}/propose`, {});
   A.equal(r.map.blocks[0].preview, '');
+  A.equal((await call('open', { root })).drawing, null);
   const p2 = path.join(T, 'bare');
   fs.mkdirSync(p2 + '/src/ui', { recursive: true });
   fs.writeFileSync(p2 + '/src/ui/index.html', 'x');

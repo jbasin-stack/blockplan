@@ -327,16 +327,32 @@ class AgentProject extends Project {
   }
   // Read-only pass: Claude proposes a map, the app draws it, and Undo brings the old one back.
   async propose() {
+    if (this.drawing) throw fail('Claude is already redrawing this map.', 409);
     if (!this.saved.trusted)
       throw Object.assign(fail('Agents need your OK for this project first.', 409), { trust: true });
     const bin = findClaude(this.eng.claude);
     if (!bin) throw fail('Claude Code was not found on this computer.', 409);
     const sdk = await loadSdk();
-    const ask = `Read this project and draw a map of its working parts for its owner. Reply with only JSON, no other text:\n{"name":"","goal":"one sentence","groups":[{"id":"slug","name":"2-3 words"}],"blocks":[{"id":"slug","name":"2-4 plain words","what":"what it does, one short sentence","group":"group id","kind":"web|phone|cad|image|code|doc|table","preview":"the one existing file that best shows it","files":["folder/ or file it owns"],"check":"existing test command or empty"}],"links":[{"from":"block id","to":"block id","label":"what is passed"}]}\nGroup by what a part is for, not by folder. Use 3 to 6 groups and 6 to 20 blocks. Every path must exist and be relative. Only include links you can see in the code.`;
+    const ask = `Read this project and draw a map of its working parts for its owner. Reply with only JSON, no other text:\n{"name":"","goal":"one sentence","groups":[{"id":"slug","name":"2-3 words"}],"blocks":[{"id":"slug","name":"2-4 plain words","what":"what it does, one short sentence","group":"group id","kind":"web|phone|cad|image|code|doc|table","preview":"the one existing file that best shows it","files":["folder/ or file it owns"],"check":"existing test command or empty"}],"links":[{"from":"block id","to":"block id","label":"what is passed"}]}\nGroup by what a part is for, not by folder. Use 3 to 6 groups and 6 to 20 blocks. Every path must exist and be relative. The kind describes the preview file: image for png, jpg or svg, web or phone for html, cad for stl, table for csv, doc for md, code for everything else. Prefer a picture or a page when one shows the part well. Only include links you can see in the code.`;
     let r,
-      err = '';
+      err = '',
+      stopped = false;
+    const seen = new Set(),
+      tell = activity => {
+        this.drawing = { ...this.drawing, ...(activity ? { activity } : {}), read: seen.size };
+        this.eng.emit(this, { type: 'drawing', drawing: this.drawing });
+      };
+    this.drawing = { since: Date.now() };
+    this.stopDrawing = () => {
+      stopped = true;
+      tell('Stopping');
+      q.interrupt?.().catch(() => {});
+      setTimeout(() => killTree(kid), 1200);
+    };
+    let q, kid;
+    tell('Starting Claude Code');
     try {
-      for await (const e of sdk.query({
+      q = sdk.query({
         prompt: ask,
         options: {
           cwd: this.root,
@@ -344,16 +360,36 @@ class AgentProject extends Project {
           tools: ['Read', 'Glob', 'Grep'],
           permissionMode: 'dontAsk',
           spawnClaudeCodeProcess: o => {
-            const p = launch(bin, o.args, this.root);
+            const p = (kid = launch(bin, o.args, this.root));
             p.stderr.on('data', d => (err = (err + d).slice(-800)));
             return p;
           },
         },
-      }))
+      });
+      for await (const e of q) {
         if (e.type === 'result') r = e;
+        if (e.type !== 'assistant' || stopped) continue;
+        const used = (e.message?.content || []).filter(c => c.type === 'tool_use');
+        for (const { name, input = {} } of used) {
+          if (name === 'Read') {
+            seen.add(input.file_path);
+            tell(`Reading ${path.relative(this.root, String(input.file_path)).replace(/\\/g, '/')}`);
+          } else
+            tell(
+              name === 'Grep'
+                ? `Searching for “${String(input.pattern).slice(0, 60)}”`
+                : 'Looking through the folders',
+            );
+        }
+        if (!used.length) tell('Working out the blocks and connections');
+      }
     } catch (e) {
       err ||= e.message;
+    } finally {
+      this.drawing = this.stopDrawing = null;
+      this.eng.emit(this, { type: 'drawing', drawing: null });
     }
+    if (stopped) return { stopped };
     if (!r || r.is_error) throw fail(String(r?.result || err || 'Claude Code hit an error.').slice(0, 400));
     const j = r.result.slice(r.result.indexOf('{'), r.result.lastIndexOf('}') + 1);
     let m;
@@ -367,7 +403,8 @@ class AgentProject extends Project {
       ...b,
       preview: /^http/.test(b.preview) || fs.existsSync(path.join(this.root, b.preview)) ? b.preview : '',
     }));
-    return m;
+    this.eng.emit(this, { type: 'drawn', map: m });
+    return { map: m };
   }
 }
 

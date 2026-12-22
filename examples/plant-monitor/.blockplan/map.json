@@ -13,7 +13,7 @@
   {
    "id": "phone",
    "name": "Phone app",
-   "x": 640,
+   "x": 720,
    "y": 0,
    "cols": 2
   },
@@ -27,14 +27,14 @@
   {
    "id": "firmware",
    "name": "Firmware",
-   "x": 640,
+   "x": 720,
    "y": 400,
    "cols": 3
   },
   {
    "id": "launch",
    "name": "Launch",
-   "x": 1280,
+   "x": 1440,
    "y": 0,
    "cols": 1
   }

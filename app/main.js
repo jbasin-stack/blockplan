@@ -36,6 +36,7 @@ app.whenReady().then(async () => {
     minHeight: 520,
     backgroundColor: '#0d141d',
     title: 'Blockplan',
+    icon: path.join(__dirname, 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

@@ -235,30 +235,78 @@
         }
       : { x: 0, y: 0, X: 500, Y: 300 };
   };
+  // Puts connected groups next to each other, in the shape that fills the window best.
   function tidy() {
-    for (const G of M.groups) {
-      const n = M.blocks.filter(b => b.group === G.id).length;
-      G.cols = n <= 3 ? Math.max(1, n) : n <= 4 ? 2 : n <= 9 ? 3 : 4;
-      G.x = G.y = 0;
+    const N = M.groups.length;
+    if (!N) return;
+    const near = M.groups.map(() => new Array(N).fill(0)),
+      at = new Map(M.groups.map((G, i) => [G.id, i])),
+      count = M.groups.map(G => M.blocks.filter(b => b.group === G.id).length);
+    for (const l of M.links) {
+      const a = at.get(B(l.from).group),
+        b = at.get(B(l.to).group);
+      if (a !== b) near[a][b] = near[b][a] = 1 + Math.min(4, near[a][b]) * 0.25;
     }
-    const { g } = layout(),
-      H = M.groups.reduce((n, G) => n + (g[G.id].w + 96) * (g[G.id].h + 96), 0),
-      max = Math.max(...Object.values(g).map(r => r.w), Math.sqrt(H * 1.7));
-    let x = 0,
-      y = 0,
-      h = 0;
-    for (const G of M.groups) {
-      const r = g[G.id];
-      if (x && x + r.w > max) {
-        x = 0;
-        y += h + 96;
-        h = 0;
+    const cost = (o, n) => {
+      let t = 0;
+      for (let i = 0; i < N; i++)
+        for (let j = i + 1; j < N; j++) {
+          const w = near[o[i]][o[j]];
+          if (!w) continue;
+          const dx = Math.abs((i % n) - (j % n)),
+            dy = Math.abs(Math.floor(i / n) - Math.floor(j / n));
+          t += w * (dx + dy === 1 ? 0 : dx && dy ? dx + dy : 1.5 * (dx + dy));
+        }
+      return t;
+    };
+    const order = n => {
+      let o = M.groups.map((_, i) => i),
+        c = cost(o, n);
+      for (let better = N < 40; better;) {
+        better = false;
+        for (let i = 0; i < N; i++)
+          for (let j = i + 1; j < N; j++) {
+            const q = [...o];
+            [q[i], q[j]] = [q[j], q[i]];
+            const k = cost(q, n);
+            if (k < c - 1e-9) [o, c, better] = [q, k, true];
+          }
       }
-      G.x = x;
-      G.y = y;
-      x += r.w + 168;
-      h = Math.max(h, r.h);
+      return [o, c];
+    };
+    const r = $('#cv')?.getBoundingClientRect(),
+      W = (r?.width || 1400) - 32,
+      H = (r?.height || 760) - 96,
+      links = near.flat().reduce((a, b) => a + b, 0) / 2 || 1;
+    let best = null;
+    for (let n = 1; n <= Math.min(N, 8); n++) {
+      const [o, c] = order(n);
+      for (let most = 1; most <= 4; most++) {
+        const cols = count.map(k => Math.max(1, Math.min(k, most))),
+          size = o.map(i => [
+            cols[i] * CW + (cols[i] + 1) * GAP,
+            44 + Math.max(1, Math.ceil(count[i] / cols[i])) * (CH + GAP) + GAP,
+          ]),
+          ws = [],
+          hs = [];
+        size.forEach(([w, h], i) => {
+          ws[i % n] = Math.max(ws[i % n] || 0, w);
+          hs[Math.floor(i / n)] = Math.max(hs[Math.floor(i / n)] || 0, h);
+        });
+        const sum = (l, gap) => l.reduce((a, b) => a + b, 0) + gap * (l.length - 1),
+          k = Math.min(1, W / sum(ws, 216), H / sum(hs, 96)),
+          score = k * (1 - Math.min(0.35, (0.12 * c) / links));
+        if (!best || score > best.score + 1e-6) best = { score, n, o, cols, ws, hs };
+      }
     }
+    best.o.forEach((g, i) => {
+      const G = M.groups[g],
+        x = i % best.n,
+        y = Math.floor(i / best.n);
+      G.cols = best.cols[g];
+      G.x = best.ws.slice(0, x).reduce((a, w) => a + w + 216, 0);
+      G.y = best.hs.slice(0, y).reduce((a, h) => a + h + 96, 0);
+    });
   }
   const change = async fn => {
     const old = JSON.stringify(M);
@@ -314,16 +362,37 @@
       return n;
     });
   const isUrl = p => /^http:/.test(p || '');
+  // Maps can call a picture "code". The file's ending decides how it is shown.
+  const kindOf = b => {
+    const p = b.preview || '',
+      e = /\.([a-z0-9]+)$/i.exec(p)?.[1].toLowerCase() || '',
+      screen = b.kind === 'phone' ? 'phone' : 'web';
+    if (!p) return b.kind;
+    if (isUrl(p) || /^html?$/.test(e)) return screen;
+    if (/^(png|jpe?g|gif|webp|svg|avif|ico|bmp)$/.test(e)) return 'image';
+    if (e === 'stl') return 'cad';
+    if (e === 'csv') return 'table';
+    if (/^(md|markdown|txt|rst)$/.test(e)) return 'doc';
+    return 'code';
+  };
+  const asText = buf => {
+    const b = new Uint8Array(buf);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+    if (b.subarray(0, 8000).includes(0)) throw new Error('binary');
+    return new TextDecoder().decode(b);
+  };
   async function show(box, b, where, ver, big, mark) {
     box.className = big ? 'pv' : 'th';
     const none = t => box.replaceChildren(el('div.none', {}, t));
     if (!b.preview) return none('No preview file yet');
+    const kind = kindOf(b);
     const W = box.clientWidth || (big ? 366 : 214),
       H = box.clientHeight || (big ? 246 : 112);
     try {
-      if (b.kind === 'web' || b.kind === 'phone') {
+      if (kind === 'web' || kind === 'phone') {
         if (!isUrl(b.preview)) await net.get(where, b.preview, ver); // a missing file should say so, not show an error page
-        const ph = b.kind === 'phone',
+        const ph = kind === 'phone',
           w = ph ? 390 : 1200,
           z = ph ? (big ? (H - 16) / 844 : 0.33) : W / w,
           f = el('iframe', {
@@ -339,14 +408,16 @@
         else net.frame(f, where, b.preview, ver, mark);
         return box.replaceChildren(f);
       }
-      if (b.kind === 'image') {
+      if (kind === 'image') {
         const m = el('img', { alt: `${b.name} preview`, draggable: false });
         m.onerror = () => none('Nothing here yet');
+        // a tall screenshot would shrink to a sliver, so a card shows its top instead
+        m.onload = () => !big && m.classList.toggle('tall', m.naturalHeight > m.naturalWidth);
         m.src = net.url(where, b.preview, ver);
         return box.replaceChildren(m);
       }
       const r = await net.get(where, b.preview, ver);
-      if (b.kind === 'cad') {
+      if (kind === 'cad') {
         const d = await r.arrayBuffer();
         if (big) {
           if (box.cad) return box.cad(d);
@@ -361,8 +432,8 @@
           ? box.replaceChildren(el('img', { src: u, alt: `${b.name} in 3D`, draggable: false }))
           : none('The 3D file is not ready');
       }
-      const t = (await r.text()).slice(0, big ? 200000 : 4000);
-      if (b.kind === 'table')
+      const t = asText(await r.arrayBuffer()).slice(0, big ? 200000 : 4000);
+      if (kind === 'table')
         return box.replaceChildren(
           el(
             'table',
@@ -380,7 +451,7 @@
               ),
           ),
         );
-      if (b.kind === 'doc')
+      if (kind === 'doc')
         return box.replaceChildren(
           el(
             'div.doc',
@@ -406,7 +477,9 @@
             ? 'Waiting for the first save'
             : e.message === 'missing'
               ? 'Nothing here yet'
-              : "This file can't be shown",
+              : e.message === 'binary'
+                ? `No picture for .${b.preview.split('.').pop()} files yet`
+                : "This file can't be shown",
       );
     }
   }
@@ -445,6 +518,7 @@
           el(
             'header',
             {},
+            M.links.length > 0 && el('i', { style: `background:${HUES[hueOf(G.id)]}` }),
             G.name,
             el('span', {}, String(n)),
             el(
@@ -478,6 +552,8 @@
             pick(b.id);
           }
         };
+        // a screen reader clicks without pressing a pointer first
+        n.onclick = () => Date.now() - wire.down > 1500 && (linking ? linkTo(b.id) : pick(b.id));
         w.append(n);
         c = cards[b.id] = { n };
       }
@@ -493,27 +569,59 @@
         .forEach(n => n.remove());
     } else lines(L);
     place();
+    hint();
+  }
+  // The card at the bottom: offers a better map, then shows how Claude is getting on with it.
+  function hint() {
+    clearInterval(hint.t);
     $('#hint')?.remove();
-    if (P.drawn && !P.hid)
-      $('#cv').append(
+    const d = P.drawing;
+    if (!$('#cv') || (!d && (!P.drawn || P.hid))) return;
+    const n = el('div', { id: 'hint', class: d ? 'busy' : '' });
+    if (d) {
+      const time = el('span.mu'),
+        tick = () => {
+          const t = Math.max(0, Math.floor((Date.now() - d.since) / 1000));
+          time.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+        };
+      tick();
+      hint.t = setInterval(tick, 1000);
+      n.append(
         el(
-          'div',
-          { id: 'hint' },
-          el('span', {}, 'I drew this from your folders. Claude can read the project and draw a better one.'),
-          el('button.btn.a', { onclick: propose }, 'Redraw with Claude'),
+          'div.sp',
+          {},
+          el('div.row', {}, el('b.sp', {}, 'Claude is redrawing your map'), time),
+          el('div.mu.now', { role: 'status' }, d.activity),
+          el('div.go', { role: 'progressbar', 'aria-label': 'Redrawing the map' }),
           el(
-            'button.ib',
-            {
-              'aria-label': 'Dismiss',
-              onclick: () => {
-                P.hid = true;
-                $('#hint').remove();
-              },
-            },
-            ic('x'),
+            'div.mu.sm',
+            {},
+            `${d.read} file${d.read === 1 ? '' : 's'} read. This usually takes a few minutes, and you can keep working.`,
           ),
         ),
+        el('button.btn', { onclick: on(() => api('propose', { stop: true })) }, 'Stop'),
       );
+    } else
+      n.append(
+        el(
+          'span',
+          {},
+          'This is a rough map made from your folders. Claude can read the project and draw a better one.',
+        ),
+        el('button.btn.a', { onclick: propose }, 'Redraw with Claude'),
+        el(
+          'button.ib',
+          {
+            'aria-label': 'Dismiss',
+            onclick: () => {
+              P.hid = true;
+              hint();
+            },
+          },
+          ic('x'),
+        ),
+      );
+    $('#cv').append(n);
   }
   function paint(b) {
     const c = cards[b.id],
@@ -531,7 +639,8 @@
         ...[
           give.length && el('div.tag.gv', {}, 'Gives ', el('b', {}, give.join(', '))),
           get.length && el('div.tag.gt', {}, 'Gets ', el('b', {}, get.join(', '))),
-          (st || (!give.length && !get.length)) && (st ? el(`div.s.${s.status}`, {}, st) : b.what),
+          (st || (!give.length && !get.length)) &&
+            (st ? el(`div.s.${s.status}`, {}, st) : el('div.what', {}, b.what)),
         ].filter(Boolean),
       );
     c.n.setAttribute('aria-label', `${b.name}. ${st || b.what}`);
@@ -556,9 +665,10 @@
     };
     const d = mk('defs', {});
     for (const [k, c] of [
-      ['n', '#8fb2ea'],
+      ['two', TWO],
       ['in', '#e8a94a'],
       ['out', '#5fd3ea'],
+      ...HUES.map((h, i) => ['h' + i, h]),
     ]) {
       const m = mk('marker', {
         id: 'a' + k,
@@ -574,17 +684,20 @@
       d.append(m);
     }
     g.append(d);
-    const draw = (l, k, both) =>
-      l &&
-      g.append(
-        mk('path', {
-          class: k,
-          d: WIRES.path(l),
-          'marker-end': `url(#a${k || 'n'})`,
-          ...(both ? { 'marker-start': `url(#a${k || 'n'})` } : {}),
-        }),
-      );
-    if (sel) {
+    const draw = (l, k, both, hue) => {
+      if (!l) return;
+      const n = mk('path', {
+        class: hue ? '' : k,
+        d: WIRES.path(l),
+        'marker-end': `url(#a${k})`,
+        ...(both ? { 'marker-start': `url(#a${k})` } : {}),
+      });
+      if (hue) n.style.stroke = hue;
+      g.append(n);
+      return n;
+    };
+    key();
+    if (sel && M.links.some(l => l.from === sel || l.to === sel)) {
       // one block: only its own wires, and each neighbour's card says what is passed
       const jobs = M.links
           .filter(l => l.from === sel || l.to === sel)
@@ -630,36 +743,50 @@
     }).forEach((l, i) => {
       if (!l) return;
       const { o, s, e } = jobs[i],
-        all = [...o.ab, ...o.ba];
-      draw(l, '', o.ab.length && o.ba.length);
-      const [x, y, flat] = WIRES.middle(l),
-        words = [...new Set(all.map(z => z.label || 'connected'))],
-        text = words.length < 3 ? words.join('\n') : `${words[0]}\nand ${words.length - 1} more`,
-        w = Math.max(...text.split('\n').map(z => z.length)) * 7.2 + 24,
-        h = text.split('\n').length * 19 + 8,
+        all = [...o.ab, ...o.ba],
+        both = o.ab.length && o.ba.length,
+        h_ = hueOf(s),
+        hue = both ? TWO : HUES[h_],
+        path = draw(l, both ? 'two' : 'h' + h_, both, hue);
+      const words = (flat, fwd) => {
+        const [there, back] = flat ? (fwd ? '→←' : '←→') : fwd ? '↓↑' : '↑↓',
+          // each line of the label starts with an arrow that points the way that thing travels
+          say = (z, a) => {
+            const u = [...new Set(z.map(q => q.label || 'connected'))],
+              t = u[0].length > 24 ? u[0].slice(0, 23).trim() + '…' : u[0];
+            return `${a} ${t}${u.length > 1 ? `  +${u.length - 1}` : ''}`;
+          };
+        return [say(o.ab.length ? o.ab : o.ba, there), ...(both ? [say(o.ba, back)] : [])];
+      };
+      const w = Math.max(...words(true, true).map(z => z.length)) * 6.8 + 24,
+        h = words(true, true).length * 19 + 8,
         clear = ([X, Y]) =>
           ![...Object.values(L.g), ...placed].some(
             r => X + w / 2 > r.x && X - w / 2 < r.x + r.w && Y + h / 2 > r.y && Y - h / 2 < r.y + r.h,
           ),
-        [px, py] = (flat
-          ? [
-              [x, y - h / 2 - 8],
-              [x, y + h / 2 + 8],
-              [x, y],
-            ]
-          : [
-              [x, y],
-              [x - w / 2 - 8, y],
-              [x + w / 2 + 8, y],
-            ]
-        ).find(clear) || [x, y],
+        // beside the line if there is room, else on it, trying the long stretches first
+        spots = WIRES.stretches(l).flatMap(([a, b, flat, fwd]) =>
+          [0.5, 0.25, 0.75].flatMap(t => {
+            const x = a[0] + (b[0] - a[0]) * t,
+              y = a[1] + (b[1] - a[1]) * t,
+              d = flat ? [0, h / 2 + 8] : [w / 2 + 8, 0];
+            return (flat ? [-1, 1, 0] : [0, -1, 1]).map(n => [x + d[0] * n, y + d[1] * n, flat, fwd]);
+          }),
+        ),
+        [px, py, flat, fwd] = spots.find(clear) || spots[2],
+        text = words(flat, fwd).join('\n'),
         N = k => M.groups.find(z => z.id === k).name;
       placed.push({ x: px - w / 2, y: py - h / 2, w, h });
       $('#w').append(
         el(
           'button.lb',
           {
-            style: `left:${px}px;top:${py}px`,
+            style: `left:${px}px;top:${py}px;--hue:${hue}`,
+            title: all
+              .map(z => `${B(z.from).name} gives ${z.label || 'something'} to ${B(z.to).name}`)
+              .join('\n'),
+            onpointerenter: () => glow(path, [s, e]),
+            onpointerleave: () => glow(),
             'aria-label': `${N(s)} to ${N(e)}: ${all.map(z => z.label || 'connected').join(', ')}`,
             onclick: () => {
               const D = el(
@@ -700,10 +827,53 @@
               D.showModal();
             },
           },
-          text,
+          el('span.full', {}, text),
+          el('span.short', {}, `${both ? (flat ? '↔' : '↕') : text[0]} ${all.length}`),
         ),
       );
     });
+  }
+  // Every one-way line has the color of the group it starts from. The same color marks that group's name.
+  const HUES = ['#5fd3ea', '#f0b35c', '#8fb4f5', '#6fdca4', '#d79be8', '#f2917f', '#cbd56c', '#9fb3c8'],
+    TWO = '#b9c6d6',
+    hueOf = g => M.groups.findIndex(G => G.id === g) % HUES.length;
+  const glow = (path, ids = []) => {
+    $('#w').classList.toggle('glow', !!path);
+    document.querySelectorAll('#ln .hot, .g.hot').forEach(n => n.classList.remove('hot'));
+    path?.classList.add('hot');
+    for (const i of ids) $(`.g[data-g="${i}"]`)?.classList.add('hot');
+  };
+  // Says what the lines mean right now: the whole map, or one block's own connections.
+  function key() {
+    let n = $('#key');
+    if (!n) $('#cv').append((n = el('div', { id: 'key' })));
+    n.hidden = !M.links.length;
+    const line = (c, two) => {
+        const v = document.createElementNS(NS, 'svg');
+        v.setAttribute('viewBox', '0 0 34 10');
+        v.setAttribute('aria-hidden', 'true');
+        const p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', `M${two ? 8 : 0} 5H26M25 1L33 5L25 9z${two ? 'M9 1L1 5L9 9z' : ''}`);
+        p.setAttribute('style', `stroke:${c};fill:${c};stroke-width:2`);
+        v.append(p);
+        return v;
+      },
+      row = (i, t) => el('div.row', {}, i, el('span', {}, t));
+    const has = sel && M.links.some(l => l.from === sel || l.to === sel);
+    if (!fresh(n, sel, has, sel && B(sel)?.name)) return;
+    n.replaceChildren(
+      ...(has
+        ? [
+            row(line('#e8a94a'), `Comes into ${B(sel).name}`),
+            row(line('#5fd3ea'), `Goes out of ${B(sel).name}`),
+          ]
+        : [
+            ...(sel ? [el('b', {}, `${B(sel).name} has no connections.`)] : []),
+            row(line(HUES[0]), 'A line has the color of the group it starts from'),
+            row(line(TWO, true), 'Goes both ways'),
+            row(el('b', {}, '+2'), 'More on this line: click the label'),
+          ]),
+    );
   }
   function place() {
     const c = $('#cv');
@@ -736,7 +906,8 @@
     const c = $('#cv').getBoundingClientRect(),
       w = b.X - b.x,
       h = b.Y - b.y;
-    if ($('#hint')) c.height -= 80;
+    if (M.links.length) c.height -= 36;
+    if ($('#hint')) c.height -= $('#hint').offsetHeight + 8;
     view.k = Math.max(0.12, Math.min(max, (c.width - 32) / w, (c.height - top - 24) / h));
     view.x = (c.width - w * view.k) / 2 - b.x * view.k;
     view.y = top + (c.height - top - 24 - h * view.k) / 2 - b.y * view.k;
@@ -774,8 +945,10 @@
         place();
       }
     };
+    wire.down = 0;
     c.onpointerdown = e => {
-      if (e.target.closest('button,#hint,#tool')) return;
+      wire.down = Date.now();
+      if (e.target.closest('button,#hint,#tool,#key')) return;
       pts.set(e.pointerId, at(e));
       if (pts.size === 2) {
         const [a, b] = [...pts.values()];
@@ -901,7 +1074,10 @@
         });
       else if (a.b) drawMap();
     };
-    c.onpointerup = c.onpointercancel = up;
+    c.onpointerup = c.onpointercancel = e => {
+      wire.down = Date.now();
+      up(e);
+    };
   }
   function linkTo(id) {
     if (linking === true) {
@@ -1144,26 +1320,39 @@
     }
   }
   const propose = on(async () => {
+    if (P.drawing) return toast('Claude is already redrawing this map.');
     if (!P.trusted && !demo)
       return trustFirst(() => {
         propose();
       });
-    toast('Claude is reading the project. This can take a few minutes.');
-    const r = await api('propose', {});
+    openTab('map');
+    P.drawing = { since: Date.now(), activity: 'Starting Claude Code', read: 0 };
+    hint();
+    try {
+      const r = await api('propose', {});
+      if (r.stopped) toast('Stopped. Your map is unchanged.');
+    } finally {
+      P.drawing = null;
+      hint();
+    }
+  });
+  async function redrawn(map) {
+    P.drawing = null;
+    P.drawn = false;
     await change(() => {
-      M = r.map;
+      M = map;
+      if (sel && !B(sel)) pick(null);
       tidy();
     });
-    P.drawn = false;
     fit();
-    toast('Claude drew a new map.', false, [
+    toast(`Claude drew a new map with ${M.blocks.length} block${M.blocks.length === 1 ? '' : 's'}.`, false, [
       'Undo',
       () => {
         undoIt();
         fit();
       },
     ]);
-  });
+  }
 
   // ---- talking to agents
   const trustFirst = go =>
@@ -1415,7 +1604,7 @@
       pv.querySelector('.catch')?.remove();
       if (pv.canvas) pv.canvas.onclick = null;
       if (!marking) return;
-      if (b.kind === 'cad') {
+      if (kindOf(b) === 'cad') {
         const c = pv.canvas;
         if (!c?.isConnected) return;
         let d;
@@ -1433,7 +1622,7 @@
           );
           dot(e.clientX - pv.getBoundingClientRect().x, e.clientY - pv.getBoundingClientRect().y);
         };
-      } else if (b.kind === 'image' || isUrl(b.preview)) {
+      } else if (kindOf(b) === 'image' || isUrl(b.preview)) {
         const n = el('div.catch');
         n.onclick = e => {
           const q = (pv.querySelector('img,iframe') || pv).getBoundingClientRect();
@@ -1681,7 +1870,7 @@
                 ]
               : []),
             el('span.sp'),
-            ...(['web', 'phone', 'cad', 'image'].includes(b.kind) && b.preview ? [pin] : []),
+            ...(['web', 'phone', 'cad', 'image'].includes(kindOf(b)) && b.preview ? [pin] : []),
           );
         pin.setAttribute('aria-pressed', marking);
         pin.lastChild.textContent = marking ? 'Done pointing' : 'Point at it';
@@ -2574,8 +2763,14 @@
   }
   net.listen(e => {
     if (!P || e.pid !== P.id) return;
+    if (e.type === 'drawing') {
+      P.drawing = e.drawing;
+      return hint();
+    }
+    if (e.type === 'drawn') return redrawn(e.map);
     if (e.type === 'map') {
       M = e.map;
+      P.drawn = false;
       if (sel && !B(sel)) pick(null);
       drawMap();
     }

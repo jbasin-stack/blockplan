@@ -16,6 +16,7 @@ const args = [
   '--overwrite',
   '--prune=true',
   '--no-asar',
+  '--icon=app/icons/icon',
 ];
 const quote = s => (process.platform === 'win32' ? `"${s}"` : `'${s}'`);
 const all = [...args, ...leaveOut.map(p => quote('--ignore=' + p)), ...process.argv.slice(2)];

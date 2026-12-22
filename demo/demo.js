@@ -134,7 +134,7 @@
     async get(w, f) {
       const v = look(w, f);
       if (v === undefined) throw new Error('missing');
-      return { text: async () => v, arrayBuffer: async () => bytes(v.slice(4)).buffer };
+      return new Response(v.startsWith('b64:') ? bytes(v.slice(4)) : v);
     },
     async call(p, body) {
       if (p === 'state')
@@ -159,6 +159,10 @@
         s = me.S[id];
       if (what === 'files') return { files: Object.keys(cur.files).sort() };
       if (what === 'file') {
+        if (/\/propose$/.test(p))
+          throw new Error(
+            'This is the demo, so no map is drawn. In the app, Claude reads your project first.',
+          );
         if (body) {
           (body.where !== 'main' ? (cur.over[body.where] ||= {}) : cur.files)[body.path] = body.text;
           for (const b of cur.map.blocks) if (b.preview === body.path) bump(b.id);

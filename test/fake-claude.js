@@ -46,10 +46,18 @@ const edit = (f, fn) => {
 async function turn(t) {
   log({ t });
   out({ type: 'system', subtype: 'init', apiKeySource: 'none' });
-  if (t.includes('Reply with only JSON'))
+  if (t.includes('Reply with only JSON')) {
+    const read = f => ({ type: 'tool_use', id: 't', name: 'Read', input: { file_path: path.resolve(f) } });
+    out({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      message: { role: 'assistant', content: [read('docs/goal.md'), read('site/index.html')] },
+    });
+    await wait(+process.env.FAKE_DRAW || 0);
     return done(
       '```json\n{"name":"X","groups":[{"id":"a","name":"A"}],"blocks":[{"id":"one","name":"One","what":"w","group":"a","kind":"code","preview":"nope.py","files":["firmware/"]}],"links":[]}\n```',
     );
+  }
   if (t.includes('CRASH')) {
     console.error('boom');
     process.exit(3);
