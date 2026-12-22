@@ -387,10 +387,10 @@
     if (!G || !r.width) return;
     V.k = Math.max(
       0.2,
-      Math.min(1.1, (r.width - 40) / (G.w + G.pad), (r.height - (P.guide.ask ? 150 : 84)) / G.h),
+      Math.min(1.1, (r.width - 40) / (G.w + G.pad), (r.height - ($('#gate').hidden ? 84 : 150)) / G.h),
     );
     V.x = Math.max(16 + (G.pad / 2) * V.k, (r.width - G.w * V.k) / 2);
-    V.y = Math.max(58, (r.height - (P.guide.ask ? 70 : 0) - G.h * V.k) / 2);
+    V.y = Math.max(58, (r.height - ($('#gate').hidden ? 0 : 70) - G.h * V.k) / 2);
     place();
   }
   // Right-angled wires with rounded corners.
@@ -534,17 +534,19 @@
       live = P.touch?.[b.id],
       state = a.needs
         ? 'Needs you'
-        : s?.why
-          ? 'Stopped'
-          : a.busy
-            ? 'Working'
-            : add
-              ? P.map.blocks.length && !P.drawn
-                ? 'New'
-                : ''
-              : st === 'built'
-                ? ''
-                : words[st],
+        : P.guide.cut[b.id]
+          ? 'Cut off'
+          : s?.why
+            ? 'Stopped'
+            : a.busy
+              ? 'Working'
+              : add
+                ? P.map.blocks.length && !P.drawn
+                  ? 'New'
+                  : ''
+                : st === 'built'
+                  ? ''
+                  : words[st],
       line =
         s?.why ||
         (s
@@ -776,9 +778,28 @@
   ];
   function gate() {
     const n = $('#gate');
-    n.hidden = P?.guide.ask !== 'layout' && !P?.leftover;
+    const ask = P?.guide.ask,
+      cut = Object.entries(P?.guide.cut || {});
+    n.hidden = ask !== 'layout' && (ask || (!cut.length && !P?.leftover));
     if (n.hidden) return;
-    if (P.guide.ask !== 'layout')
+    if (ask !== 'layout' && cut.length) {
+      const who = cut
+          .map(([id]) => (id === 'lead' ? 'The lead' : B(id)?.name))
+          .filter(Boolean)
+          .join(', '),
+        why = cut.some(([, w]) => w === 'limit')
+          ? 'Claude reached your usage limit.'
+          : cut.every(([, w]) => w === 'closed')
+            ? 'Blockplan closed before this was finished.'
+            : 'Work was cut off.';
+      return fill(
+        n,
+        el('div.sp', {}, el('b', {}, why), ` ${who} can carry on from the files already saved.`),
+        el('button', { onclick: () => tried(() => p('carry', { go: false })) }, 'Leave it'),
+        el('button.main', { onclick: () => tried(() => p('carry', { go: true })) }, 'Continue'),
+      );
+    }
+    if (ask !== 'layout')
       return fill(
         n,
         el(
@@ -895,8 +916,18 @@
   function tests() {
     const n = $('#tests'),
       l = (!draft() && P?.map.tests) || [];
-    n.hidden = !l.length || P.guide.ask === 'work';
+    n.hidden = draft() || !P?.map.blocks.some(b => b.state === 'built') || P.drawn || P.guide.ask === 'work';
     if (n.hidden) return;
+    const add = el(
+      'button',
+      {
+        title: 'Say in your own words what goes in and what should come out',
+        onclick: () => prompt_('Add a test: '),
+      },
+      'Add a test',
+    );
+    if (!l.length)
+      return fill(n, el('div.tbar', {}, el('b', {}, 'Tests'), el('span.mu.sp', {}, 'None yet.'), add));
     if (!l.some(t => t.id === test)) test = l[0].id;
     const t = l.find(x => x.id === test),
       r = P.guide.run?.test === test ? P.guide.run : null,
@@ -932,7 +963,14 @@
             'Ask Claude why',
           ),
         r && el('button', { onclick: () => ((logOn = !logOn), tests()) }, logOn ? 'Hide log' : 'Show log'),
+        add,
       ),
+      t.was &&
+        el(
+          'div.was',
+          {},
+          `Claude changed this test. Before, it put in ${plain(t.was.data)} and expected ${t.was.expect.map(e => plain(e.has)).join(' and ')}.`,
+        ),
       need.length > 0 &&
         el(
           'div.allow',

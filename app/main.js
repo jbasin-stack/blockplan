@@ -1,5 +1,15 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, shell, Menu, Notification, webContents } = require('electron'),
+const {
+    app,
+    BrowserWindow,
+    dialog,
+    ipcMain,
+    shell,
+    Menu,
+    Notification,
+    powerSaveBlocker,
+    webContents,
+  } = require('electron'),
   fs = require('fs'),
   path = require('path');
 let win, eng;
@@ -187,6 +197,16 @@ app.whenReady().then(async () => {
     fs.writeFileSync(f, (await w.capturePage()).toPNG());
     return f;
   });
+  // While Claude works, the computer doesn't go to sleep by itself. The screen may still turn off.
+  let awake = null;
+  setInterval(() => {
+    const n = eng.busy();
+    if (n && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension');
+    else if (!n && awake !== null) {
+      powerSaveBlocker.stop(awake);
+      awake = null;
+    }
+  }, 5000).unref?.();
   win.on('close', e => {
     const n = eng.busy();
     if (
@@ -197,7 +217,8 @@ app.whenReady().then(async () => {
         defaultId: 0,
         cancelId: 0,
         message: 'Claude is still working.',
-        detail: 'Closing Blockplan stops it. Work it already saved is kept.',
+        detail:
+          'Closing Blockplan stops it. Files it already saved are kept, and you can continue from there next time.',
       }) === 0
     )
       e.preventDefault();

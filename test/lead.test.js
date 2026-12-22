@@ -169,6 +169,33 @@ test('you can talk to a block’s own agent, and the lead hears about it', async
   await until(g => free(g) && seen().some(l => l.prompt === 'anything new?'), 'the lead');
   A.match(seen().find(l => l.prompt === 'anything new?').told, /page: "make the number bigger"/);
 });
+test('you can ask for your own test at any time, and the others stay', async () => {
+  await type('Add a test: on a warm day nothing should warn me');
+  const s = await until((g, s) => free(g) && s.map.tests.length === 4, 'the new test');
+  A.equal(s.guide.work, null);
+  A.equal((await p('test', { id: 'a-warm-day' })).ok, true);
+});
+test('a usage limit, Esc and closing the app all leave work you can continue', async () => {
+  const say = (who, t) => p('term', { who, type: t, enter: true });
+  await say('page', 'hit the limit');
+  await until(g => g.cut.page === 'limit' && !g.agents.page.busy, 'the limit');
+  await say('page', 'start, then I press Esc');
+  await until(g => !g.cut.page && !g.agents.page.busy, 'stopped by you');
+  await say('page', 'take an hour');
+  await say('lead', 'take an hour too');
+  await until(g => g.agents.page.busy && g.agents.lead.busy, 'both working');
+  await wait(300);
+  app.close();
+  app = await start({ data: path.join(T, 'data'), claude: path.join(__dirname, 'fake-lead.js') });
+  const s = await open();
+  A.deepEqual(s.guide.cut, { page: 'closed', lead: 'closed' });
+  A.equal(s.map.blocks.length, 7);
+  A.equal(s.guide.works.at(-1).title, 'Weather station');
+  await p('carry', { go: true });
+  const back = w => seen().some(l => l.who === w && /cut off/.test(l.prompt || ''));
+  await until(g => !Object.keys(g.cut).length && back('page') && back('lead'), 'carrying on');
+  A.match(seen().findLast(l => l.who === 'lead' && l.prompt).prompt, /started again: Dashboard/);
+});
 test('a map an older version left in a project is moved out, and only shared if you say so', async () => {
   const { execFileSync } = require('child_process'),
     r = path.join(T, 'older'),

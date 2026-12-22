@@ -247,6 +247,17 @@ const wait = ms => page.waitForTimeout(ms),
     assert.equal(await wires(), n + 1);
     assert.equal(await where(), before);
   });
+  await step('work that was cut off can be continued', async () => {
+    await type('hit the limit');
+    await has('#gate >> text=Claude reached your usage limit');
+    if (shots) await page.screenshot({ path: path.join(shots, 'cut.png') });
+    await page.click('#gate >> text=Continue');
+    await page.waitForFunction(() =>
+      document.querySelector('.term:not([hidden]) .xterm-rows').textContent.includes('Carrying on'),
+    );
+    await idle();
+    assert.equal(await page.locator('#gate:not([hidden])').count(), 0);
+  });
   await step('opens the same project again, dark, terminal at the bottom', async () => {
     await page.click('#view');
     await page.click('#menu >> text=Dark');

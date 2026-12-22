@@ -1,8 +1,8 @@
 {
   "name": "blockplan",
   "productName": "Blockplan",
-  "version": "0.3.0-dev",
-  "description": "A map of everything you're building, with a coding agent on each block.",
+  "version": "0.3.0-beta.1",
+  "description": "An IDE that keeps Claude Code on a plan you agreed to, drawn as a live map.",
   "license": "MIT",
   "author": "jbasin-stack",
   "repository": "github:jbasin-stack/blockplan",

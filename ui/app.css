@@ -717,6 +717,11 @@ main {
 .badt {
   color: var(--bad);
 }
+.was {
+  padding: 0 16px 10px;
+  color: var(--mu);
+  font-size: 13px;
+}
 .allow {
   align-items: flex-end;
   border-top: 1px solid var(--line);

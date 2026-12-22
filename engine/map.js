@@ -112,6 +112,7 @@ function cleanMap(m) {
       name: str(t.name, 80),
       at: str(t.at, 90),
       data: t.data ?? {},
+      ...(t.was ? { was: t.was } : {}),
       expect: (Array.isArray(t.expect) ? t.expect : [])
         .slice(0, 20)
         .map(e => ({ at: str(e.at, 90), has: plain(e.has) })),

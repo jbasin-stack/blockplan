@@ -462,7 +462,22 @@ async function builder(said) {
         process.env.FAKE_LOG,
         JSON.stringify({ who, prompt: l, told: h.hookSpecificOutput?.additionalContext }) + '\n',
       );
-    if (who !== 'lead') await builder(l);
+    if (/hit the limit/.test(l)) return hook('StopFailure', { error: 'rate_limit' });
+    if (/then I press Esc/.test(l)) return hook('Interrupt', { source: 'user', reason: 'stop' });
+    if (/take an hour/.test(l)) return new Promise(() => {});
+    if (/^Add a test/.test(l)) {
+      await tool('set_tests', {
+        tests: [
+          {
+            name: 'A warm day',
+            at: 'sensor.reading',
+            data: { celsius: 24, humidity: 40, time: '14:00' },
+            expect: [{ at: 'alerts.trend', has: { celsius: 24 } }],
+          },
+        ],
+      });
+    } else if (/cut off/.test(l)) await talk('Carrying on from the files I saved.');
+    else if (who !== 'lead') await builder(l);
     else if (steps[turn]) await steps[turn++]();
     else console.log('That is everything I can do.');
     await hook('Stop', {});

@@ -12,6 +12,6 @@
 | [esbuild](https://esbuild.github.io), [Prettier](https://prettier.io) | MIT | Building and formatting |
 | [Playwright](https://playwright.dev) | Apache 2.0 | Testing |
 
-`docs/index.html` contains CodeMirror and both fonts.
+`docs/index.html` is the 0.2 demo. It contains CodeMirror, [Inter Tight](docs/LICENSE-inter-tight.txt) and [JetBrains Mono](docs/LICENSE-jetbrains-mono.txt).
 
 CodeMirror: Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others. The MIT license text is the same as in [LICENSE](LICENSE), under that copyright.

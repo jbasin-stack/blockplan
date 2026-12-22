@@ -8,14 +8,15 @@ Blockplan runs coding agents on your computer. Open projects you trust, the same
 - Previewed pages run in a sandbox and can't reach the engine. Each project has its own preview key, so a page can't read another project's files.
 - `.env` files and `.git` are never served to a preview.
 - Paths in a map can't leave the project, including through links.
-- Agents don't start, and a project's Claude Code hooks don't run, until you say you trust the project.
-- Changes outside a block's files are flagged before you approve them.
+- Claude Code asks whether you trust a folder the first time it opens there.
+- An agent's edits outside its own block are refused. If Blockplan can't answer, Claude Code refuses the edit too.
+- Pages in the browser tab get no access to the app or your files.
+- A test's commands need your OK once per project.
 
 ## What it doesn't do
 
-- **Agents aren't sandboxed.** They work in a separate copy, but a command you allow can reach anything your account can.
+- **Agents aren't sandboxed.** They work in your project folder. A command you allow can reach anything your account can, including other blocks' files.
 - A previewed page runs its scripts as soon as its project is on the map. It can read that project's other files (except `.env`) and use the network.
-- **Run check** runs the command written in the map. Read it first in a project you didn't write.
 - Git filters set in a project's own `.git/config` still apply.
 
 ## Reporting a problem

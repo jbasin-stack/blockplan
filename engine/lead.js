@@ -27,7 +27,7 @@ The project keeps growing, so work comes in pieces: the first version, then a ne
 2. Look first. Before you add blocks, search the web for real, maintained projects that solve the same kind of problem, open their code or docs, and see how it is divided: what each part owns, how the parts talk, what people regret. Record what you will borrow with save_similar. Prefer boring, proven structure to something clever.
 3. Lay it out. Draw the first version with propose_layout. After that, propose_change shows new, moved and removed blocks on the existing map. If two blocks always change together, make them one. The user approves it. A change inside existing blocks needs no layout.
 4. Build. Give each block to its own agent with send_agent, and give the hard or risky ones a stronger model and more thinking. Independent blocks can run at the same time. The user can open any block's agent and talk to it directly, so its instructions may change: read what it reports. Then call wait_for_agents. Do small things yourself.
-5. Test. Agree on test cases with the user and save them with set_tests. A test puts real data on one pin and passes each block's real output along the wires. Results are never sent to you: when the user asks, use read_test_log. Then call finish_work.`;
+5. Test. Suggest two or three cases that matter: a normal one, an awkward one, and one that would catch the failure the user fears most. Save them with set_tests. The user can ask for any other test at any time, also when no work is open: write exactly what they describe. Never change what a test expects just to make it pass. A test puts real data on one pin and passes each block's real output along the wires. Results are never sent to you: when the user asks, use read_test_log. Then call finish_work.`;
 const builder = b => `You are the agent for one block, "${b.name}", in Blockplan. ${COMMON}
 
 You own only this block and its files. Its job: ${b.what} The lead agent sends you work, and the user can also talk to you here. If the job needs a change in another block, don't make it: say so with report. Keep the block's state, preview, run and note current with update_block. When you are done, or stuck, call report with one or two plain sentences.`;
@@ -153,17 +153,21 @@ const TOOLS = {
     ),
   ],
   set_tests: [
-    'Stage 5. Save the test cases agreed with the user. Replaces the list.',
-    obj({
-      tests: list(
-        obj({
-          name: S,
-          at: { ...S, description: 'block.pin where the data goes in' },
-          data: { type: 'object' },
-          expect: list(obj({ at: S, has: { type: 'object' } })),
-        }),
-      ),
-    }),
+    'Add tests, or replace ones with the same name. The others stay. The user sees it when you change what a test expects.',
+    obj(
+      {
+        tests: list(
+          obj({
+            name: S,
+            at: { ...S, description: 'block.pin where the data goes in' },
+            data: { type: 'object' },
+            expect: list(obj({ at: S, has: { type: 'object' } })),
+          }),
+        ),
+        remove: { ...list(S), description: 'Names, only when the user asks' },
+      },
+      ['tests'],
+    ),
   ],
   run_test: ['Run one test and return its log.', obj({ name: S })],
   read_test_log: ['Read the last test run: what went into and came out of every block.', obj({})],
@@ -188,6 +192,7 @@ const FREE = [
     'report',
     'update_block',
     'set_tests',
+    'run_test',
     'read_test_log',
     'show_page',
     'look',
@@ -205,6 +210,10 @@ class LeadProject extends AgentProject {
     this.saved.works ||= [];
     this.saved.results ||= {};
     this.saved.edited ||= {};
+    this.saved.cut ||= {};
+    // Whoever was working when Blockplan last closed, or crashed.
+    for (const id of this.saved.running || []) this.saved.cut[id] = 'closed';
+    this.saved.running = [];
   }
   // The piece of work in progress, if there is one.
   get work() {
@@ -252,6 +261,7 @@ class LeadProject extends AgentProject {
       ),
       found: !!findClaude(this.eng.claude),
       max: this.max,
+      cut: this.saved.cut,
       run: this.lastRun || null,
       allow: this.allow || [],
       results: this.saved.results,
@@ -270,6 +280,7 @@ class LeadProject extends AgentProject {
     return { ...super.snapshot(), map: withPins(structuredClone(this.map)), guide: this.guide() };
   }
   tellGuide() {
+    this.saved.running = Object.keys(this.sess).filter(id => this.sess[id].busy);
     this.save();
     this.eng.emit(this, { type: 'guide', guide: this.guide() });
   }
@@ -320,6 +331,43 @@ class LeadProject extends AgentProject {
     if (w.state === 'confirm') this.saved.works = this.saved.works.filter(x => x !== w);
     else Object.assign(w, { state: 'done', dropped: true, done: Date.now() });
     this.tellGuide();
+  }
+  // Picks up whatever was cut off: by a usage limit, a lost connection, or Blockplan closing.
+  async carryOn(go) {
+    const ids = Object.keys(this.saved.cut).filter(id => !this.sess[id]?.busy);
+    this.saved.cut = {};
+    if (!go) return this.tellGuide();
+    const blocks = ids.filter(id => id !== 'lead' && this.map.blocks.some(b => b.id === id)),
+      names = blocks.map(id => this.block(id).name).join(', '),
+      task =
+        'You were cut off while working. Look at what you already saved, then carry on where you stopped.';
+    for (const id of blocks) {
+      if (this.sess[id]) {
+        Object.assign(this.sess[id], { sent: task, busy: true });
+        this.type(task, true, id);
+      } else await this.startSession(id, { task });
+    }
+    if (ids.includes('lead')) {
+      if (!this.sess.lead) await this.startSession('lead', {});
+      // A session that has just started needs a moment before it takes typing.
+      const t = `You were cut off while working. ${names ? `These agents have been started again: ${names}. Call wait_for_agents, then carry on.` : 'Call status, then carry on where you stopped.'}`,
+        s = this.sess.lead;
+      setTimeout(
+        () => this.sess.lead === s && this.type(t, true),
+        s.began && Date.now() - s.began > 6000 ? 0 : 4000,
+      );
+    }
+    this.tellGuide();
+  }
+  // You pressed Esc or Ctrl+C. Claude Code says when that ended a turn; this covers a version that doesn't.
+  pressedStop(who) {
+    const s = this.sess[who],
+      at = Date.now();
+    setTimeout(() => {
+      if (this.sess[who] !== s || !s.busy || s.last > at) return;
+      s.busy = false;
+      this.tellGuide();
+    }, 3000);
   }
   type(text, enter, who = 'lead') {
     const s = this.sess[who];
@@ -377,6 +425,8 @@ class LeadProject extends AgentProject {
             ...hook('UserPromptSubmit'),
             ...hook('Notification'),
             ...hook('Stop'),
+            ...hook('StopFailure'),
+            ...hook('Interrupt'),
           },
         }),
       ]);
@@ -402,17 +452,21 @@ class LeadProject extends AgentProject {
           cwd: this.root,
           env: { ...c.env, COLORTERM: 'truecolor', TERM_PROGRAM: 'Blockplan' },
         })),
-        began = Date.now();
+        began = (s.began = Date.now());
       p.onData(d => {
         s.screen = (s.screen + d).slice(-300000);
         this.eng.emit(this, { type: 'term', who, d });
       });
       p.onExit(({ exitCode }) => {
         if (this.sess[who] !== s) return;
+        if (s.busy && this.saved.sids[who]) this.saved.cut[who] = 'ended';
         delete this.sess[who];
         // The saved conversation can be gone, for example if it never got a first message. Start a new one.
         if (old && exitCode && Date.now() - began < 8000)
-          return this.startSession(who, { cols, rows, fresh: true, task, model, effort }).catch(() => {});
+          return (
+            delete this.saved.cut[who],
+            this.startSession(who, { cols, rows, fresh: true, task, model, effort }).catch(() => {})
+          );
         this.eng.emit(this, { type: 'term', who, d: '\r\n', end: exitCode });
         this.tellGuide();
       });
@@ -483,6 +537,7 @@ class LeadProject extends AgentProject {
             .replace(/\s+/g, ' ')
             .trim();
       s.busy = true;
+      delete this.saved.cut[who];
       s.entry = null;
       // Words from you, rather than a task from the lead.
       s.direct = who !== 'lead' && flat(said) !== flat(s.sent) ? flat(said).slice(0, 160) : '';
@@ -500,8 +555,18 @@ class LeadProject extends AgentProject {
       }
       return say({ additionalContext: 'Blockplan: ' + this.hint(who) + more });
     }
-    if (ev === 'Stop') {
+    if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') {
       s.busy = false;
+      if (ev === 'StopFailure') {
+        this.saved.cut[who] = e.error === 'rate_limit' ? 'limit' : 'error';
+        s.next = '';
+        const b = this.map.blocks.find(x => x.id === who);
+        this.eng.need(
+          this,
+          b || { id: 'lead', name: 'Lead' },
+          e.error === 'rate_limit' ? 'Usage limit reached' : 'Was cut off',
+        );
+      }
       if (s.next) setTimeout(t => this.sess[who] === s && this.type(t, true, who), 300, s.next);
       s.next = '';
       this.tidy();
@@ -509,6 +574,7 @@ class LeadProject extends AgentProject {
       return {};
     }
     if (ev === 'PreToolUse') {
+      s.busy = true;
       const no = why => say({ permissionDecision: 'deny', permissionDecisionReason: 'Blockplan: ' + why });
       if (!file) return who === 'lead' && this.blank ? no(`too early for commands. ${this.hint()}`) : {};
       const w = this.blockOf(file);
@@ -648,6 +714,9 @@ class LeadProject extends AgentProject {
       text = v => [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 1) }],
       open = () => {
         if (!w || w.state === 'confirm') throw fail(`Not yet. ${this.hint()}`);
+      },
+      mapped = () => {
+        if (this.blank || this.saved.draft) throw fail(`Not yet. ${this.hint()}`);
       },
       built = () => {
         open();
@@ -821,7 +890,13 @@ class LeadProject extends AgentProject {
           : {}),
         agents: now.map(([i, s]) => ({
           block: i,
-          state: s.needs ? `waiting for the user: ${s.needs}` : s.busy ? 'working' : 'finished',
+          state: this.saved.cut[i]
+            ? 'cut off before it finished'
+            : s.needs
+              ? `waiting for the user: ${s.needs}`
+              : s.busy
+                ? 'working'
+                : 'finished',
           report: s.report || 'It ended without a report.',
           built: this.map.blocks.find(b => b.id === i)?.state === 'built',
         })),
@@ -889,7 +964,7 @@ class LeadProject extends AgentProject {
       return text(said);
     }
     if (name === 'set_tests') {
-      built();
+      mapped();
       await this.edit(m => {
         for (const t of a.tests || [])
           for (const at of [t.at, ...t.expect.map(e => e.at)]) {
@@ -898,16 +973,36 @@ class LeadProject extends AgentProject {
             if (!x || ![...x.gets, ...x.gives].some(z => z.id === p))
               throw fail(`${at} isn't a pin on the map.`);
           }
-        m.tests = (a.tests || []).map(t => {
+        const dot = v => String(v).split('.').map(slug).join('.'),
+          gone = (a.remove || []).map(slug),
+          l = (m.tests || []).filter(t => !gone.includes(t.id));
+        for (const t of a.tests || []) {
           if (!t.expect.length) throw fail(`"${t.name}" doesn't say what should come out.`);
-          const dot = v => String(v).split('.').map(slug).join('.');
-          return { ...t, at: dot(t.at), expect: t.expect.map(e => ({ ...e, at: dot(e.at) })) };
-        });
+          const n = {
+              ...t,
+              id: slug(t.name),
+              at: dot(t.at),
+              expect: t.expect.map(e => ({ ...e, at: dot(e.at) })),
+            },
+            i = l.findIndex(x => x.id === n.id),
+            old = l[i];
+          if (!old) l.push(n);
+          else {
+            // Changing what a test expects is allowed, but you get to see it.
+            const say = x => JSON.stringify([x.at, x.data, x.expect]);
+            if (say(old) !== say(n)) {
+              n.was = old.was || { data: old.data, expect: old.expect };
+              delete this.saved.results[n.id];
+            } else n.was = old.was;
+            l[i] = n;
+          }
+        }
+        m.tests = l;
       });
       return text('Saved. They are in the Tests panel under the map.');
     }
     if (name === 'run_test') {
-      built();
+      mapped();
       return text(await this.test(a.name));
     }
     if (name === 'read_test_log') return text(this.lastRun || 'No test has run yet.');

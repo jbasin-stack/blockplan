@@ -1,50 +1,40 @@
 <p align="center"><img src="docs/images/logo.svg" width="64" alt=""></p>
 <h1 align="center">Blockplan</h1>
-<p align="center">A map of everything you're building, with a coding agent on each block.</p>
+<p align="center">An IDE that keeps Claude Code on a plan you agreed to, drawn as a live map.</p>
 <p align="center">
-  <a href="https://jbasin-stack.github.io/blockplan/"><b>Try the demo in your browser</b></a> ·
   <a href="#install">Install</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
 
-![An agent adds a stake and vents to a 3D-printed case while the part updates live, then the change is approved](docs/images/tour.gif)
+![A weather station goes from one sentence to six working blocks, a failed test is fixed, and a rain gauge is added](docs/images/next/tour.gif)
 
-Blockplan is a desktop IDE for products with more than one kind of part. Open a project folder and it becomes a map: the web page, the 3D-printed case, the schematic, the firmware and the budget, each shown as the real file. Put a [Claude Code](https://code.claude.com/docs) agent on any block, watch its work appear, and approve what you like.
+You open a folder and tell [Claude Code](https://code.claude.com/docs) what you want. It says the idea back to you, looks at how similar projects are built, and draws a map of blocks. Once you approve the map, each block gets its own Claude Code session. You can open any of them and talk to it.
 
 > [!NOTE]
-> **In development.** Automated tests run on Linux, Windows and macOS. It has had very little use by hand on Windows and none on macOS. If you try it, please [open an issue](https://github.com/jbasin-stack/blockplan/issues) and say how it went.
+> **This is a test version of 0.3**, and it replaces how 0.2 worked. The pictures show the real app with a scripted stand-in for Claude. If you try it with your own Claude Code, please [open an issue](https://github.com/jbasin-stack/blockplan/issues) and say how it went.
 
 ## What it does
 
-### Point at the thing you want changed
+### Agree first
 
-Click a heading on a page, a spot on a 3D part or a line in a diff. The agent gets the exact element, coordinates or line number along with your note.
+Every new feature starts with a card: what it has to do, and what is left out. Claude Code can't edit files until you say yes. Small fixes skip the card.
 
-![Clicking the title and a progress bar on a phone screen, with a note typed for each](docs/images/point.gif)
+![A card that says back what a weather station has to do, with buttons to confirm or correct it](docs/images/next/agree.png)
 
-### Agents ask, you answer with a click
+### Add to what exists
 
-Questions, plans and permission requests show up as cards. A badge counts the blocks waiting on you, and your computer alerts you when Blockplan is in the background.
+New blocks appear dashed on the map you already have, and you approve them there.
 
-![Opening the list of blocks that need you and answering an agent's question](docs/images/ask.gif)
+![A rain gauge proposed on a finished weather station](docs/images/next/change.png)
 
-### See what depends on what
+### Test with real data
 
-Click a block to see only its own connections, with what passes along each one. Lines run between blocks and never across them.
+A test puts data on one block and passes each block's real output down the wires. It stops where something breaks, and the log shows what every block got and gave. Claude suggests the tests, and **Add a test** takes one in your own words.
 
-![The soil sensor selected, showing what it gets from the circuit and gives to the phone app](docs/images/connections.png)
+![A test stopped at the frost alert because the data it needs is missing](docs/images/next/test.png)
 
-### Find anything, add anything
-
-<table><tr>
-<td width="50%"><img src="docs/images/find.png" alt="Searching blocks and text inside files from one box"><br><b>Ctrl+K</b> searches blocks, files, text inside files and commands.</td>
-<td width="50%"><img src="docs/images/add.png" alt="Adding a block by choosing its kind, name and purpose"><br><b>Add block</b> takes a kind and one sentence, then starts an agent on it.</td>
-</tr></table>
-
-There's also a code editor, agents that take messages mid-task, checks that run after each change, and an undo for every approval.
-
-<sub>Recorded from the demo. The plant monitor is made up, and its agents are replayed.</sub>
+There's also a browser for the pages Claude builds, a code editor, and a list of every change with what you agreed to.
 
 ## Install
 
@@ -87,7 +77,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 **3. Get Blockplan and install it.** Close it first if it's open.
 
 ```sh
-git clone https://github.com/jbasin-stack/blockplan
+git clone -b next https://github.com/jbasin-stack/blockplan
 cd blockplan
 npm install
 npm run install-app
@@ -95,7 +85,7 @@ npm run install-app
 
 On Windows this adds Blockplan to the desktop and the Start menu, on macOS to your Applications folder, and on Linux to the applications menu. It needs no administrator rights. If PowerShell says running scripts is disabled, type `npm.cmd` in place of `npm`.
 
-**4. Try it.** Choose **Try the example**, click a block, and tell its agent what to do.
+**4. Open a folder.** An empty one is fine. Claude Code starts in the terminal on the right, so tell it what you want to build.
 
 The installer starts Blockplan once to add the shortcuts. That start can be slow while your antivirus checks it. If later ones are slow too, `startup.log` in the app's data folder (`%APPDATA%\Blockplan` on Windows) shows where the time went.
 
@@ -105,26 +95,30 @@ To update later, close Blockplan and run `git pull`, `npm install` and `npm run 
 
 ```mermaid
 flowchart LR
-  You -->|message, point, answer| Block
-  Block --> Agent["Claude Code,<br>in its own copy"]
-  Agent -->|each save| Preview["Live preview"]
-  Agent -->|when done| Review
-  Review -->|approve| Project["Your files"]
-  Review -->|request revision| Agent
+  You -->|say, confirm, approve| Lead["Lead session"]
+  Lead -->|proposes| Map
+  Lead -->|sends work| Agents["One session per block"]
+  You -->|talk| Agents
+  Agents -->|edit only their own files| Project["Your files"]
+  Project -->|previews, tests| Map
 ```
 
-- **The map is one file**, `.blockplan/map.json`, in your project. A folder without one gets a map drawn from its folders, and Claude can draw a better one.
-- **Each agent works in its own copy**, a git worktree on a branch named `blockplan/<block>`. Your files change only when you approve. Blockplan never pushes.
-- **Agents start from your last commit**, so they can't see unsaved work. Files that git ignores don't come back when you approve.
-- **If you and an agent change the same lines**, nothing is merged and Blockplan names the files.
+- **The terminals are your own Claude Code.** Blockplan adds a few tools, and hooks that refuse an edit outside the plan.
+- **Agents edit your project directly**, so commit before you start. Blockplan never commits or pushes.
+- **Nothing is added to your project.** The map lives in Blockplan's own data folder. You can choose to save it with the project as `.blockplan/map.json`.
+- **Three agents work at once** unless you change it under **View**.
+
+### When work is interrupted
+
+Claude Code runs on your computer, so it pauses while the computer sleeps. Blockplan keeps the computer from falling asleep by itself while an agent works, but closing a laptop's lid usually still puts it to sleep. After a usage limit, a lost connection or closing the app, saved files stay, the conversations are kept, and **Continue** starts the unfinished agents again.
 
 ### Signing in and billing
 
-Blockplan has no accounts and never handles a password or token. It starts the copy of Claude Code already on your computer, unmodified, and Claude Code signs in and bills you as it normally does. Anthropic asks that products built on its Agent SDK use API keys, so read its [authentication rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) before you build on this or run it for other people.
+Blockplan has no accounts and never handles a password or token. It starts the copy of Claude Code already on your computer, unmodified, and Claude Code signs in and bills you as it normally does. Anthropic asks that products built on Claude Code use API keys, so read its [authentication rules](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) before you build on this or run it for other people.
 
 ### Safety
 
-Starting an agent runs that project's Claude Code settings and hooks, so Blockplan asks once whether you trust it. Agents can edit their own copy freely. Commands follow your Claude Code permissions. [SECURITY.md](SECURITY.md) lists what is and isn't protected.
+An agent's file edits stay inside its own block. The commands it runs don't have that limit: they follow your Claude Code permissions. [SECURITY.md](SECURITY.md) lists what is and isn't protected.
 
 ## Contributing
 
@@ -133,8 +127,8 @@ Bug reports with a screenshot help most right now. [CONTRIBUTING.md](CONTRIBUTIN
 ## Credits
 
 - [**Coevon**](https://github.com/rockpunkgod/coevon) by rockpunkgod started this. Its idea of a project map that agents work from is the reason Blockplan exists. Blockplan shares no code with it.
-- [Cursor's Design Mode](https://cursor.com/docs/agent/design-mode) inspired pointing at the preview, [Conductor](https://www.conductor.build) messaging an agent mid-task, and [Zed](https://zed.dev) undoing an agent's change.
-- Built on Anthropic's [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), [Electron](https://www.electronjs.org) and [CodeMirror](https://codemirror.net), set in [Inter Tight](https://github.com/rsms/inter) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono).
+- [Conductor](https://www.conductor.build) inspired talking to an agent mid-task.
+- Built on [Claude Code](https://code.claude.com/docs), [Electron](https://www.electronjs.org), [xterm.js](https://xtermjs.org), [elkjs](https://github.com/kieler/elkjs) and [CodeMirror](https://codemirror.net), set in [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) and [IBM Plex Mono](https://github.com/IBM/plex).
 - Written with Claude.
 
 Blockplan is an independent project, not made or endorsed by Anthropic. The code is [MIT licensed](LICENSE); its dependencies keep [their own licenses](THIRD_PARTY.md).

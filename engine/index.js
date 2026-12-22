@@ -237,8 +237,15 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         else if (body.size)
           t?.pty?.resize(Math.max(20, +body.size[0] || 80), Math.max(5, +body.size[1] || 24));
         else if (body.type) p.type(body.type, body.enter, who);
-        else t?.pty?.write(String(body.d || ''));
+        else if (t?.pty) {
+          t.pty.write(String(body.d || ''));
+          if (body.d === '\x1b' || body.d === '\x03') p.pressedStop(who);
+        }
         if (body.watch) p.watching = who;
+        return send(200, {});
+      }
+      if (what === 'carry' && post) {
+        await p.carryOn(!!body.go);
         return send(200, {});
       }
       if (what === 'drop' && post) {
