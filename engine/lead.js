@@ -261,7 +261,7 @@ class LeadProject extends AgentProject {
         409,
       );
     const l = this.lead,
-      dir = path.join(this.eng.data, 'lead', this.id),
+      dir = path.join(this.dir, 'session'),
       key = (this.leadKey = crypto.randomBytes(24).toString('hex')),
       at = `${this.eng.origin()}/lead/${this.id}`,
       headers = { Authorization: `Bearer ${key}` },

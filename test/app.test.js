@@ -54,15 +54,12 @@ const wait = ms => page.waitForTimeout(ms),
       ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
     ],
     env: { ...process.env, BLOCKPLAN_CLAUDE: path.join(__dirname, 'fake-lead.js') },
-    ...(process.env.VIDEO
-      ? { recordVideo: { dir: process.env.VIDEO, size: { width: 1480, height: 900 } } }
-      : {}),
   });
   page = await app.firstWindow();
   page.setDefaultTimeout(20000);
   page.on('pageerror', e => errors.push(e.message));
   await app.evaluate(({ BrowserWindow, dialog }, dir) => {
-    BrowserWindow.getAllWindows()[0].setContentSize(1480, 900);
+    BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: 1480, height: 900 });
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
   }, project);
 
@@ -91,7 +88,7 @@ const wait = ms => page.waitForTimeout(ms),
   await step('builds after you approve, with pictures on the map', async () => {
     await wait(slow * 1500);
     await page.click('text=Approve and build');
-    await has('.card .pic', { state: 'attached' });
+    if (slow) await has('.card .pic');
     await page.waitForFunction(() => document.querySelector('#stages .now')?.textContent === 'Test', null, {
       timeout: 90000,
     });

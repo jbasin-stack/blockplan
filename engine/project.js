@@ -42,10 +42,11 @@ class Project {
     this.live = {};
     this.procs = {};
     this.lock = Promise.resolve();
-    // The map lives in Blockplan's own folder, so nothing of ours lands in your project. A project that
-    // already carries a map, like the example, keeps using it.
-    const theirs = path.join(root, '.blockplan', 'map.json');
-    this.mapFile = fs.existsSync(theirs) ? theirs : path.join(eng.data, 'maps', this.id + '.json');
+    // Everything Blockplan keeps about a project is in its own folder: projects/<id>/. Your project stays
+    // as it was, unless you choose to save the map with it so others get it too.
+    this.dir = path.join(eng.data, 'projects', this.id);
+    this.shared = path.join(root, '.blockplan', 'map.json');
+    this.mapFile = path.join(this.dir, 'map.json');
     try {
       this.saved = JSON.parse(fs.readFileSync(this.store, 'utf8'));
     } catch {
@@ -98,8 +99,45 @@ class Project {
   base(where) {
     return where && where !== 'main' && fs.existsSync(this.tree(where)) ? this.tree(where) : this.root;
   }
+  // Which map to use. One that is part of the project is there on purpose. One that git doesn't know was left
+  // by an older Blockplan: copy it out, and offer to remove it.
+  async findMap() {
+    this.leftover = false;
+    if (!fs.existsSync(this.shared)) return;
+    const inGit = await this.git(['rev-parse', '--is-inside-work-tree']).then(
+        () => true,
+        () => false,
+      ),
+      tracked =
+        !inGit ||
+        (await this.git(['ls-files', '--error-unmatch', '.blockplan/map.json']).then(
+          () => true,
+          () => false,
+        ));
+    if (tracked || this.saved.shareMap) return void (this.mapFile = this.shared);
+    if (!fs.existsSync(this.mapFile)) {
+      await fsp.mkdir(this.dir, { recursive: true });
+      await fsp.copyFile(this.shared, this.mapFile);
+    }
+    this.leftover = true;
+  }
+  // Saving the map with the project is your choice, and so is taking it out again.
+  async shareMap(on) {
+    const to = on ? this.shared : path.join(this.dir, 'map.json');
+    if (!this.drawn) await writeAtomic(to, JSON.stringify(this.map, null, 1) + '\n');
+    if (!on) {
+      await fsp.rm(this.shared, { force: true });
+      await fsp.rmdir(path.dirname(this.shared)).catch(() => {}); // only if nothing else is in it
+    }
+    this.mapFile = to;
+    this.mapTime = this.mtime(to);
+    this.saved.shareMap = !!on;
+    this.leftover = false;
+    this.save();
+  }
   async open() {
     const git = this.gitInfo();
+    await this.findMap();
     try {
       this.map = cleanMap(JSON.parse(await fsp.readFile(this.mapFile, 'utf8')));
       this.drawn = false;
@@ -484,6 +522,8 @@ class Project {
       drawn: this.drawn,
       drawing: this.drawing || null,
       warn: this.mapError || '',
+      mapHere: this.mapFile === this.shared,
+      leftover: !!this.leftover,
       git: { ok: this.gitOk, why: this.gitWhy, branch: this.branch },
       key: this.key,
       trusted: !!this.saved.trusted,

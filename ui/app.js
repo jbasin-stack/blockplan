@@ -740,8 +740,18 @@
   }
   function gate() {
     const n = $('#gate');
-    n.hidden = P?.guide.ask !== 'layout';
+    n.hidden = P?.guide.ask !== 'layout' && !P?.leftover;
     if (n.hidden) return;
+    if (P.guide.ask !== 'layout')
+      return fill(
+        n,
+        el(
+          'div.sp',
+          {},
+          'An older Blockplan left a .blockplan folder in this project. It isn’t needed any more: your map is kept outside the project now.',
+        ),
+        el('button.main', { onclick: () => shareMap(false) }, 'Remove it'),
+      );
     const d = draft();
     fill(
       n,
@@ -1249,6 +1259,21 @@
 
   // ---------------------------------------------------------------- projects
   let recents = [];
+  const shareMap = on =>
+    tried(async () => {
+      if (
+        on &&
+        !confirm(
+          'Save the map in this project, as .blockplan/map.json? Do this if others should get it with the project.',
+        )
+      )
+        return;
+      await p('share', { on });
+      await refresh();
+      say(
+        on ? 'The map is now part of this project.' : 'Removed. Blockplan keeps the map in its own folder.',
+      );
+    });
   async function pickFolder() {
     const f = window.desktop ? await window.desktop.pick() : prompt('Folder');
     if (f) openProject(f);
@@ -1334,6 +1359,11 @@
     menu(e.currentTarget, [
       ['Open a folder', pickFolder],
       P && window.desktop && ['Show in file manager', () => window.desktop.open(P.id, 'folder')],
+      P &&
+        !P.drawn && [
+          P.mapHere ? 'Take the map out of this project' : 'Save the map with this project',
+          () => shareMap(!P.mapHere),
+        ],
       recents.length && ['Recent'],
       ...recents.filter(r => r.root !== P?.root).map(r => [r.name, () => openProject(r.root), null, r.root]),
     ]);

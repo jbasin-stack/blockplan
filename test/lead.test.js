@@ -102,6 +102,34 @@ test('a test passes real data, stops where it breaks, and never writes to the ch
   }
   A.equal(fs.readFileSync(path.join(root, 'data/history.csv'), 'utf8').trim().split('\n').length, 4);
 });
+test('a map an older version left in a project is moved out, and only shared if you say so', async () => {
+  const { execFileSync } = require('child_process'),
+    r = path.join(T, 'older'),
+    f = path.join(r, '.blockplan', 'map.json'),
+    git = (...a) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: r, encoding: 'utf8' });
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(path.join(r, 'a.txt'), 'a');
+  git('init', '-q');
+  git('add', 'a.txt');
+  git('commit', '-qm', 'a');
+  fs.writeFileSync(
+    f,
+    JSON.stringify({ name: 'Older', groups: [{ id: 'g' }], blocks: [{ id: 'b', group: 'g' }], links: [] }),
+  );
+  let s = await call('open', { root: r });
+  A.equal(s.leftover, true);
+  A.equal(s.name, 'Older');
+  A.ok(fs.existsSync(f)); // untouched until you say so
+  await call(`p/${s.id}/map`, { map: { ...s.map, goal: 'new' } });
+  A.ok(!fs.readFileSync(f, 'utf8').includes('new'));
+  await call(`p/${s.id}/share`, { on: false });
+  A.deepEqual(fs.readdirSync(r).sort(), ['.git', 'a.txt']);
+  A.equal(git('status', '--porcelain'), '');
+  A.equal((await call('open', { root: r })).map.goal, 'new');
+  await call(`p/${s.id}/share`, { on: true });
+  A.ok(fs.readFileSync(f, 'utf8').includes('new'));
+});
 test('outsiders get nothing', async () => {
   const at = new URL(app.url).origin;
   for (const auth of [undefined, 'Bearer nope'])

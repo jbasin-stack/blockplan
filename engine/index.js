@@ -238,6 +238,10 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
       if (what === 'term') return send(200, { d: p.screen || '', on: !!p.pty });
       if (what === 'agree' && post) return send(200, await p.agree(true));
       if (what === 'test' && post) return send(200, await p.test(body.id, true, body.allow));
+      if (what === 'share' && post) {
+        await p.shareMap(!!body.on);
+        return send(200, {});
+      }
       if (what === 'trust' && post) {
         p.trust();
         return send(200, {});
