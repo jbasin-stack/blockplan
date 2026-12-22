@@ -52,6 +52,7 @@ const Layout = (() => {
         ...b.gives.map(p => ({ id: `${b.id}.${p.id}>`, x: W, y: pinY(b, 0, p.id), side: 'EAST' })),
       ].map(({ side, ...p }) => ({ ...p, width: 0, height: 0, layoutOptions: { 'elk.port.side': side } })),
     });
+    let up = null; // the sections in the upper row, when there are two
     const run = edges =>
       elk.layout({
         id: 'root',
@@ -87,7 +88,6 @@ const Layout = (() => {
     };
     let g = await run(ahead),
       at = place(g),
-      up = null,
       gap = 0;
     // One long row, or two shorter ones, whichever can be shown bigger. The split stays until the sections change.
     const size = (w, h) => Math.min(1.1, (width - 40) / (w + pad), (height_ - 60) / h),
