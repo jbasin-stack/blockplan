@@ -722,10 +722,11 @@
       g = P?.guide,
       w = g?.work,
       empty = !map().blocks.length;
-    n.hidden = !(empty || g?.ask === 'work');
+    n.hidden = !(empty || ['work', 'shift'].includes(g?.ask));
     n.classList.toggle('over', !empty);
     if (n.hidden) return;
     if (!P) return fill(n, el('p.hint', {}, 'Open a folder to start. An empty one is fine.'));
+    if (g.shift) return fill(n, shift(g.shift, w));
     if (!w) return fill(n, el('p.hint', {}, 'Tell Claude what you want to build.'));
     const list = (t, l) =>
       l?.length > 0 &&
@@ -746,7 +747,22 @@
         {},
         el('h1', {}, w.title),
         el('p.lead', {}, w.problem),
-        el('div.cols', {}, list('What it has to do', w.parts), list('Left out for now', w.leave_out)),
+        el(
+          'div.cols',
+          {},
+          list('What it has to do', w.parts),
+          list('Left out for now', w.leave_out),
+          list('What I assumed', w.assumed),
+          list('Next, each on its own', w.later),
+        ),
+        w.kind === 'change' &&
+          w.scope?.length > 0 &&
+          !empty &&
+          el(
+            'p.mu.touch',
+            {},
+            `Changes ${w.scope.map(i => B(i)?.name || i).join(', ')}. Other blocks stay locked.`,
+          ),
         w.similar?.length > 0 && similar(w),
         g.ask === 'work'
           ? el(
@@ -765,6 +781,63 @@
       ),
     );
   }
+  // You asked for something the plan doesn't cover. You choose what happens to it.
+  function shift(x, w) {
+    const pick = choice => () => tried(() => p('shift', { choice })),
+      far = x.fit === 'different',
+      own = async () => {
+        const f = window.desktop ? await window.desktop.pick() : prompt('Folder');
+        if (!f) return;
+        await p('shift', { choice: 'ignore' });
+        await openProject(f);
+        await prompt_(x.asked);
+      };
+    return el(
+      'article',
+      {},
+      el('h1', {}, x.title),
+      el('p.lead', {}, x.asked),
+      el(
+        'div.cols',
+        {},
+        el(
+          'div',
+          {},
+          el('h2', {}, w ? `Agreed: ${w.title}` : `This project: ${P.name}`),
+          w
+            ? el(
+                'ul',
+                {},
+                w.parts.map(t => el('li', {}, t)),
+              )
+            : el('p', {}, map().goal || ''),
+        ),
+        el(
+          'div',
+          {},
+          el('h2', {}, far ? 'This is a different goal' : 'This would add'),
+          el(
+            'ul',
+            {},
+            x.parts.map(t => el('li', {}, t)),
+            x.blocks.length > 0 &&
+              el('li', {}, `Changes to ${x.blocks.map(i => B(i)?.name || i).join(', ')}`),
+          ),
+        ),
+      ),
+      el(
+        'div.picks',
+        {},
+        far
+          ? el('button.main', { onclick: () => tried(own) }, 'Make it its own project')
+          : el('button.main', { onclick: pick('later') }, 'Save it for later'),
+        far && el('button', { onclick: pick('later') }, 'Save it for later'),
+        el('button', { onclick: pick('add') }, w ? 'Add it to this plan' : 'Do it here anyway'),
+        w && el('button', { onclick: pick('switch') }, 'Pause this plan and switch'),
+        el('button.quiet', { onclick: pick('ignore') }, 'Never mind'),
+      ),
+    );
+  }
   const similar = w => [
     el('h2', {}, 'Learned from'),
     el(
@@ -780,7 +853,7 @@
     const n = $('#gate');
     const ask = P?.guide.ask,
       cut = Object.entries(P?.guide.cut || {});
-    n.hidden = ask !== 'layout' && (ask || (!cut.length && !P?.leftover));
+    n.hidden = ask === 'shift' || (ask !== 'layout' && (ask || (!cut.length && !P?.leftover)));
     if (n.hidden) return;
     if (ask !== 'layout' && cut.length) {
       const who = cut
@@ -823,6 +896,13 @@
           : [
               adds.length ? `Adds ${adds.map(i => B(i).name).join(', ')}. ` : 'Changes the wiring. ',
               removes.length ? `Removes ${removes.join(', ')}.` : '',
+              P.guide.grown &&
+                P.guide.grown.to > P.guide.grown.from &&
+                el(
+                  'div.grown',
+                  {},
+                  `${P.guide.work.title} started with ${count(P.guide.grown.from)}. This makes ${P.guide.grown.to}.`,
+                ),
             ],
       ),
       el('button', { onclick: () => prompt_('Change the layout: ') }, 'Ask for changes'),
@@ -832,7 +912,7 @@
   function now() {
     const n = $('#now'),
       w = P?.guide.work;
-    n.hidden = !w || !map().blocks.length || P.guide.ask === 'work';
+    n.hidden = !w || !map().blocks.length || ['work', 'shift'].includes(P.guide.ask);
     if (n.hidden) return;
     fill(
       n,
@@ -865,8 +945,56 @@
           hour: 'numeric',
           minute: '2-digit',
         });
+    const wait = [
+      ...(g?.paused || []).map(x =>
+        el(
+          'article',
+          {},
+          el('div.when_', {}, 'Paused'),
+          el(
+            'div',
+            {},
+            el('h1', {}, x.title),
+            el('p', {}, x.problem),
+            el(
+              'div.row',
+              {},
+              el(
+                'button',
+                { disabled: !!g.work, onclick: () => tried(() => p('resume', { id: x.id })) },
+                'Carry on',
+              ),
+            ),
+          ),
+        ),
+      ),
+      ...(g?.later || []).map(x =>
+        el(
+          'article',
+          {},
+          el('div.when_', {}, 'Saved for later'),
+          el(
+            'div',
+            {},
+            el('h1', {}, x.title),
+            x.asked !== x.title && el('p', {}, x.asked),
+            el(
+              'div.row',
+              {},
+              el(
+                'button',
+                { disabled: !!g.work, onclick: () => tried(() => p('later', { id: x.id, start: true })) },
+                'Start this',
+              ),
+              el('button', { onclick: () => tried(() => p('later', { id: x.id })) }, 'Remove'),
+            ),
+          ),
+        ),
+      ),
+    ];
     fill(
       n,
+      wait,
       l.length
         ? l.map(w =>
             el(
@@ -884,6 +1012,8 @@
                 w.problem && el('p', {}, w.problem),
                 w.kind === 'direct' && el('p.mu', {}, 'You asked the block’s agent directly.'),
                 w.summary && el('p', {}, w.summary),
+                w.added?.length > 0 &&
+                  el('p.mu', {}, `Added along the way: ${w.added.map(a => a.title).join(', ')}.`),
                 w.blocks.length > 0 &&
                   el(
                     'p.mu',
@@ -899,7 +1029,7 @@
               ),
             ),
           )
-        : el('p.hint', {}, 'Each piece of work you agree on with Claude is listed here.'),
+        : !wait.length && el('p.hint', {}, 'Each piece of work you agree on with Claude is listed here.'),
     );
     n.scrollTop = y;
   }
@@ -916,7 +1046,11 @@
   function tests() {
     const n = $('#tests'),
       l = (!draft() && P?.map.tests) || [];
-    n.hidden = draft() || !P?.map.blocks.some(b => b.state === 'built') || P.drawn || P.guide.ask === 'work';
+    n.hidden =
+      draft() ||
+      !P?.map.blocks.some(b => b.state === 'built') ||
+      P.drawn ||
+      ['work', 'shift'].includes(P.guide.ask);
     if (n.hidden) return;
     const add = el(
       'button',

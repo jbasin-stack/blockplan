@@ -248,6 +248,18 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         await p.carryOn(!!body.go);
         return send(200, {});
       }
+      if (what === 'shift' && post) {
+        p.settle(String(body.choice), true);
+        return send(200, {});
+      }
+      if (what === 'later' && post) {
+        p.fromLater(String(body.id), body.start ? 'start' : 'remove');
+        return send(200, {});
+      }
+      if (what === 'resume' && post) {
+        p.resume(String(body.id));
+        return send(200, {});
+      }
       if (what === 'drop' && post) {
         p.dropWork();
         return send(200, {});

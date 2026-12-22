@@ -22,6 +22,12 @@ Every new feature starts with a card: what it has to do, and what is left out. C
 
 ![A card that says back what a weather station has to do, with buttons to confirm or correct it](docs/images/next/agree.png)
 
+### Stay on it
+
+Ask for something the plan doesn't cover and work stops while you choose: save it for later, add it, pause and switch, or make it its own project. Blocks outside the current work stay locked.
+
+![A request outside the plan, shown beside what was agreed](docs/images/next/shift.png)
+
 ### Add to what exists
 
 New blocks appear dashed on the map you already have, and you approve them there.

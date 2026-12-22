@@ -23,14 +23,16 @@ const LEAD = `You are the lead agent in Blockplan. ${COMMON}
 
 The project keeps growing, so work comes in pieces: the first version, then a new feature, a change, a fix. Every piece starts with start_work and ends with finish_work, and Blockplan refuses edits outside one.
 
-1. Say it back. Ask only the questions whose answers would change the design, with AskUserQuestion. Never ask about settings such as saving copies or permissions. Then call start_work: what they want in plain words, what it has to do, what you leave out. The user confirms it on the map or by replying. A "fix" repairs something that already exists, adds no blocks, and needs no confirmation.
+1. Say it back. Ask only the questions whose answers would change the design, with AskUserQuestion. Never ask about settings such as saving copies or permissions. Then call start_work: what they want in plain words, what it has to do, what you leave out. The user confirms it on the map or by replying. A "fix" repairs one or two existing blocks, adds nothing new, and needs no confirmation.
+   If the request is vague, ask at most three questions, then pick a small first version yourself: list what you assumed, keep it to seven goals or fewer, and put the rest in later as pieces of their own.
+   Stay on what was agreed. Compare every message with it. A correction or a detail inside the plan is fine. Anything the plan doesn't cover, even when it is phrased as a small extra, goes through outside_plan before you build or research it: "bigger" for more of the same project, "different" for another product or goal. Don't argue and don't decide for the user. They choose on the map.
 2. Look first. Before you add blocks, search the web for real, maintained projects that solve the same kind of problem, open their code or docs, and see how it is divided: what each part owns, how the parts talk, what people regret. Record what you will borrow with save_similar. Prefer boring, proven structure to something clever.
 3. Lay it out. Draw the first version with propose_layout. After that, propose_change shows new, moved and removed blocks on the existing map. If two blocks always change together, make them one. The user approves it. A change inside existing blocks needs no layout.
 4. Build. Give each block to its own agent with send_agent, and give the hard or risky ones a stronger model and more thinking. Independent blocks can run at the same time. The user can open any block's agent and talk to it directly, so its instructions may change: read what it reports. Then call wait_for_agents. Do small things yourself.
 5. Test. Suggest two or three cases that matter: a normal one, an awkward one, and one that would catch the failure the user fears most. Save them with set_tests. The user can ask for any other test at any time, also when no work is open: write exactly what they describe. Never change what a test expects just to make it pass. A test puts real data on one pin and passes each block's real output along the wires. Results are never sent to you: when the user asks, use read_test_log. Then call finish_work.`;
 const builder = b => `You are the agent for one block, "${b.name}", in Blockplan. ${COMMON}
 
-You own only this block and its files. Its job: ${b.what} The lead agent sends you work, and the user can also talk to you here. If the job needs a change in another block, don't make it: say so with report. Keep the block's state, preview, run and note current with update_block. When you are done, or stuck, call report with one or two plain sentences.`;
+You own only this block and its files. Its job: ${b.what} The lead agent sends you work, and the user can also talk to you here. If the job needs a change in another block, don't make it: say so with report. If the user asks for something outside this block's job, call outside_plan before you build it. Keep the block's state, preview, run and note current with update_block. When you are done, or stuck, call report with one or two plain sentences.`;
 
 const S = { type: 'string' },
   list = items => ({ type: 'array', items }),
@@ -93,10 +95,13 @@ const TOOLS = {
           description: 'new: the first version. fix: repairs what exists.',
         },
         problem: { ...S, description: 'What they want and why, in a few full sentences' },
-        parts: { ...list(S), description: 'What it has to do' },
+        parts: { ...list(S), description: 'What it has to do, seven at most' },
         leave_out: list(S),
+        assumed: { ...list(S), description: 'What you decided because the user did not say' },
+        later: { ...list(S), description: 'Pieces of work that should come after this one' },
+        blocks: { ...list(S), description: 'Existing blocks this will change. Others stay locked.' },
       },
-      ['title', 'kind', 'problem', 'parts'],
+      ['title', 'kind', 'problem', 'parts', 'assumed', 'blocks'],
     ),
   ],
   save_similar: [
@@ -132,6 +137,23 @@ const TOOLS = {
   finish_work: [
     'Close this piece of work, once its blocks are built and its tests pass.',
     obj({ summary: S }),
+  ],
+  outside_plan: [
+    'The user asked for something the agreed plan does not cover. Shows them the choice: save it for later, add it, or switch to it.',
+    obj(
+      {
+        title: { ...S, description: 'Two to five words' },
+        asked: { ...S, description: 'What they asked for, in one or two plain sentences' },
+        fit: { enum: ['bigger', 'different'], description: 'different: another product or goal' },
+        parts: { ...list(S), description: 'What it would add to the plan' },
+        blocks: { ...list(S), description: 'Existing blocks it would change' },
+      },
+      ['title', 'asked', 'fit', 'parts'],
+    ),
+  ],
+  settle_plan: [
+    'Only after the user answered in the terminal instead of on the map: record what they chose.',
+    obj({ choice: { enum: ['later', 'add', 'switch', 'ignore'] } }),
   ],
   drop_work: ['Give up on this piece of work. Files stay as they are.', obj({})],
   update_block: [
@@ -197,10 +219,23 @@ const FREE = [
     'show_page',
     'look',
     'finish_work',
+    'outside_plan',
+    'settle_plan',
   ],
-  BUILDER = ['status', 'update_block', 'report', 'read_test_log', 'show_page', 'look'];
-const YES =
-  /^\s*(y|yes|yep|yeah|yup|ok|okay|sure|approved?|confirm(ed)?|correct|exactly|perfect|looks? (good|great|right)|sounds? (good|great|right)|that'?s (right|it|correct)|go( ahead)?|do it|ship it|build it|lgtm)\b(?!.*\b(but|except|instead|change|don'?t|not|also|add|and|could|can)\b)/i;
+  BUILDER = ['status', 'update_block', 'report', 'outside_plan', 'read_test_log', 'show_page', 'look'];
+// Approval by typing counts only when the whole message is approval. "ok scrap this" is not.
+const OK =
+    /\b(y|yes|yep|yeah|yup|ok|okay|sure|approved?|confirm(ed)?|correct|exactly|perfect|great|good|right|lgtm|go( ahead)?|do it|build it|ship it)\b/i,
+  FILLER =
+    /\b(y|yes|yep|yeah|yup|ok|okay|sure|approved?|i|confirm(ed)?|correct|exactly|perfect|great|good|right|lgtm|go|ahead|do|it|build|ship|looks?|sounds?|that'?s|that|this|is|the|layout|plan|please|thanks|thank you|and|to me|all|very|claude)\b/gi,
+  approves = t =>
+    t.length < 80 &&
+    !/\?/.test(t) &&
+    OK.test(t) &&
+    !t
+      .replace(/’/g, "'")
+      .replace(FILLER, '')
+      .replace(/[\s.,!'\p{Emoji_Presentation}👍]/gu, '');
 
 class LeadProject extends AgentProject {
   constructor(...a) {
@@ -211,13 +246,14 @@ class LeadProject extends AgentProject {
     this.saved.results ||= {};
     this.saved.edited ||= {};
     this.saved.cut ||= {};
+    this.saved.later ||= []; // ideas you saved instead of building them right away
     // Whoever was working when Blockplan last closed, or crashed.
     for (const id of this.saved.running || []) this.saved.cut[id] = 'closed';
     this.saved.running = [];
   }
   // The piece of work in progress, if there is one.
   get work() {
-    return this.saved.works.find(w => w.state !== 'done');
+    return this.saved.works.find(w => w.state === 'confirm' || w.state === 'open');
   }
   get blank() {
     return this.drawn || !this.map.blocks.length;
@@ -240,7 +276,12 @@ class LeadProject extends AgentProject {
         .filter(x => x.state === 'done')
         .slice(-60)
         .reverse(),
-      ask: w?.state === 'confirm' ? 'work' : d ? 'layout' : null,
+      paused: this.saved.works.filter(x => x.state === 'paused'),
+      later: this.saved.later,
+      shift: this.saved.shift || null,
+      ask: this.saved.shift ? 'shift' : w?.state === 'confirm' ? 'work' : d ? 'layout' : null,
+      // How far this piece of work has grown since you first approved its layout.
+      grown: d && w?.layouts ? { times: w.layouts, from: w.base, to: d.blocks.length } : null,
       draft: d || null,
       adds: d ? [...will].filter(i => !was.has(i)) : [],
       removes: d ? this.map.blocks.filter(b => was.has(b.id) && !will.has(b.id)).map(b => b.name) : [],
@@ -285,6 +326,8 @@ class LeadProject extends AgentProject {
     this.eng.emit(this, { type: 'guide', guide: this.guide() });
   }
   hint(who = 'lead') {
+    if (this.saved.shift)
+      return `"${this.saved.shift.title}" is outside the plan, and the user is choosing what to do with it. Wait. If they answered here, call settle_plan.`;
     if (who !== 'lead') return `You are the agent for the block "${who}".`;
     const w = this.work;
     if (!w)
@@ -307,13 +350,26 @@ class LeadProject extends AgentProject {
   async agree(byHand) {
     const what = this.guide().ask,
       w = this.work;
-    if (!what) throw fail('There is nothing to approve right now.', 409);
-    if (what === 'work') w.state = 'open';
-    else {
+    if (!what || what === 'shift') throw fail('There is nothing to approve right now.', 409);
+    if (what === 'work') {
+      w.state = 'open';
+      for (const t of w.later || []) this.keep({ title: t, asked: t });
+    } else {
       const first = this.blank,
         had = first ? [] : this.map.blocks.map(b => b.id),
-        d = this.saved.draft;
+        d = this.saved.draft,
+        old = withPins(structuredClone(this.map));
       await this.setMap(first ? { ...d, name: w.title, goal: w.problem } : d);
+      const before = first ? { blocks: [], links: [] } : structuredClone(old),
+        shape = (m, b) =>
+          JSON.stringify([b.gets, b.gives, m.links.filter(l => l.from === b.id || l.to === b.id)]),
+        changed = d.blocks.filter(b => {
+          const x = before.blocks.find(y => y.id === b.id);
+          return !x || shape(before, x) !== shape(d, b);
+        });
+      w.scope = [...new Set([...(w.scope || []), ...changed.map(b => b.id)])];
+      w.base ??= d.blocks.length;
+      w.layouts = (w.layouts || 0) + 1;
       w.blocks = [...new Set([...w.blocks, ...d.blocks.map(b => b.id).filter(i => !had.includes(i))])];
       delete this.saved.draft;
     }
@@ -324,10 +380,90 @@ class LeadProject extends AgentProject {
     if (this.sess.lead.busy) this.sess.lead.next = t;
     else this.type(t, true);
   }
+  tellLead(t) {
+    const s = this.sess.lead;
+    if (!s) return;
+    if (s.busy) s.next = t;
+    else this.type(t, true);
+  }
+  keep({ title, asked, parts }) {
+    if (this.saved.later.some(x => slug(x.title) === slug(title))) return;
+    this.saved.later.push({
+      id: crypto.randomBytes(4).toString('hex'),
+      title,
+      asked,
+      parts: parts || [],
+      at: Date.now(),
+    });
+  }
+  // What you chose for a request the plan didn't cover.
+  settle(choice, byHand) {
+    const x = this.saved.shift,
+      w = this.work;
+    if (!x) throw fail('There is nothing to choose right now.', 409);
+    delete this.saved.shift;
+    const on = w ? ` Carry on with "${w.title}".` : '';
+    let say = `Never mind "${x.title}".${on}`;
+    if (choice === 'later') {
+      this.keep(x);
+      say = `"${x.title}" is saved for later. Don't build it now.${on}`;
+    } else if (choice === 'add') {
+      if (w) {
+        w.parts = [...w.parts, ...x.parts];
+        w.added = [...(w.added || []), { title: x.title, parts: x.parts, at: Date.now() }];
+        w.scope = [...new Set([...(w.scope || []), ...x.blocks, ...(x.from === 'lead' ? [] : [x.from])])];
+        say = `Add "${x.title}" to "${w.title}". If it needs new blocks, show them with propose_change first.`;
+      } else say = `Yes, do "${x.title}" in this project. Start it with start_work.`;
+    } else if (choice === 'switch') {
+      if (w?.state === 'confirm') this.saved.works = this.saved.works.filter(y => y !== w);
+      else if (w) w.state = 'paused';
+      delete this.saved.draft;
+      say = `${w ? `Pause "${w.title}". ` : ''}Start "${x.title}" with start_work: ${x.asked}`;
+    }
+    this.tellGuide();
+    if (byHand) {
+      if (x.from !== 'lead' && this.sess[x.from] && choice !== 'switch') {
+        const b = this.sess[x.from],
+          t =
+            choice === 'add'
+              ? 'Yes, go ahead with it.'
+              : `Not now. ${choice === 'later' ? 'It is saved for later.' : 'Never mind.'}`;
+        if (b.busy) b.next = t;
+        else this.type(t, true, x.from);
+      } else this.tellLead(say);
+    }
+    return say;
+  }
+  fromLater(id, what) {
+    const x = this.saved.later.find(y => y.id === id);
+    if (!x) throw fail('That is no longer on the list.', 404);
+    if (what === 'start' && this.work)
+      throw fail(`"${this.work.title}" is still open. Finish or pause it first.`, 409);
+    this.saved.later = this.saved.later.filter(y => y !== x);
+    this.tellGuide();
+    if (what === 'start') this.tellLead(`Start on this next: ${x.asked || x.title}`);
+  }
+  resume(id) {
+    const x = this.saved.works.find(y => y.id === id && y.state === 'paused');
+    if (!x) throw fail('That is not paused.', 404);
+    if (this.work) throw fail(`"${this.work.title}" is still open. Finish it or stop it first.`, 409);
+    x.state = 'open';
+    this.tellGuide();
+    this.tellLead(`Carry on with "${x.title}". Call status to see where it stands.`);
+  }
+  // Blocks this piece of work may touch. The first version may touch all of them.
+  inScope(id) {
+    const w = this.work;
+    return !w || w.kind === 'new' || (w.scope || []).includes(id);
+  }
+  outside(b) {
+    return `${b.name} isn't part of "${this.work.title}", so it stays as it is. If the user asked for this, or the work can't be done without it, call outside_plan and name the block.`;
+  }
   dropWork() {
     const w = this.work;
     if (!w) throw fail('No work is open.');
     delete this.saved.draft;
+    delete this.saved.shift;
     if (w.state === 'confirm') this.saved.works = this.saved.works.filter(x => x !== w);
     else Object.assign(w, { state: 'done', dropped: true, done: Date.now() });
     this.tellGuide();
@@ -543,7 +679,8 @@ class LeadProject extends AgentProject {
       s.direct = who !== 'lead' && flat(said) !== flat(s.sent) ? flat(said).slice(0, 160) : '';
       s.sent = '';
       if (s.direct) (this.told ||= []).push({ block: who, said: s.direct });
-      if (who === 'lead' && this.guide().ask && said.length < 80 && YES.test(said)) await this.agree();
+      if (who === 'lead' && ['work', 'layout'].includes(this.guide().ask) && approves(said))
+        await this.agree();
       else this.tellGuide();
       let more = '';
       if (who === 'lead' && this.told?.length) {
@@ -553,6 +690,14 @@ class LeadProject extends AgentProject {
           '.';
         this.told = [];
       }
+      const w = this.work,
+        at = this.saved.shift && who === this.saved.shift.from;
+      if (at) this.saved.shift.answered = true;
+      if (who === 'lead' && w && !this.saved.shift)
+        more += ` What was agreed: ${w.parts.join('; ')}.${w.leave_out.length ? ` Left out on purpose: ${w.leave_out.join('; ')}.` : ''} If this message asks for anything else, call outside_plan first.`;
+      else if (who === 'lead' && !this.blank && !w && this.map.goal)
+        more += ` This project is for: ${this.map.goal} If this message is about a different product, call outside_plan first.`;
+      else if (who !== 'lead') more += ` Its job: ${this.block(who).what}`;
       return say({ additionalContext: 'Blockplan: ' + this.hint(who) + more });
     }
     if (ev === 'Stop' || ev === 'StopFailure' || ev === 'Interrupt') {
@@ -579,6 +724,7 @@ class LeadProject extends AgentProject {
       if (!file) return who === 'lead' && this.blank ? no(`too early for commands. ${this.hint()}`) : {};
       const w = this.blockOf(file);
       if (w.out) return {}; // outside the project, Claude Code's own rules apply
+      if (this.saved.shift?.from === who) return no(`wait. ${this.hint()}`);
       if (who !== 'lead')
         return w.block?.id === who
           ? {}
@@ -591,6 +737,15 @@ class LeadProject extends AgentProject {
         return no(
           `${w.block.name} has its own agent working on it right now. Wait for it, or send it the change.`,
         );
+      if (w.block && !this.inScope(w.block.id)) return no(this.outside(w.block));
+      const work = this.work;
+      if (work.kind === 'fix' && !fs.existsSync(path.resolve(this.root, file))) {
+        work.made = [...new Set([...(work.made || []), w.rel])];
+        if (work.made.length > 2)
+          return no(
+            `a fix that needs ${work.made.length} new files is more than a fix. Say it back with start_work, kind "change".`,
+          );
+      }
       if (w.block || w.shared) return {};
       return no(
         `${w.rel} doesn't belong to any block. Give it to one with update_block (files), or list it as shared with propose_change.`,
@@ -729,12 +884,18 @@ class LeadProject extends AgentProject {
         delete a.gets; // pins are part of the layout, and the layout is the lead's
         delete a.gives;
         delete a.files;
+        if (a.what)
+          throw fail(
+            'What this block is for is part of the plan. If the user wants it to do something else, call outside_plan.',
+          );
       }
     }
     if (name === 'status')
       return text({
         next: this.hint(who),
         work: w || null,
+        paused: this.saved.works.filter(x => x.state === 'paused').map(x => x.title),
+        later: this.saved.later.map(x => x.title),
         map: this.blank ? 'Nothing is on the map yet.' : withPins(structuredClone(this.map)),
         agents: Object.fromEntries(
           Object.entries(this.sess)
@@ -747,26 +908,40 @@ class LeadProject extends AgentProject {
           : {}),
       });
     if (name === 'start_work') {
-      if (w && w.state !== 'confirm')
+      if (this.saved.shift) throw fail(this.hint());
+      if (w && w.state !== 'confirm' && !(w.kind === 'fix' && a.kind === 'change'))
         throw fail(
-          `"${w.title}" is still open. Finish it with finish_work, or ask the user whether to drop it.`,
+          `"${w.title}" is still open. If the user wants something else now, call outside_plan. Otherwise finish it with finish_work.`,
         );
       if (String(a.problem || '').length < 30) throw fail('Say it in a few full sentences.');
       if (this.blank && a.kind !== 'new')
         throw fail('The map is empty, so this is the first version: use kind "new".');
       const fix = a.kind === 'fix',
-        n = {
-          id: w?.id || crypto.randomBytes(4).toString('hex'),
-          title: String(a.title).slice(0, 60),
-          kind: a.kind,
-          problem: String(a.problem).slice(0, 1200),
-          parts: (a.parts || []).slice(0, 12),
-          leave_out: (a.leave_out || []).slice(0, 12),
-          similar: [],
-          blocks: [],
-          state: fix ? 'open' : 'confirm',
-          at: Date.now(),
-        };
+        ids = (a.blocks || []).map(slug),
+        unknown = ids.filter(i => !this.map.blocks.some(b => b.id === i));
+      if ((a.parts || []).length > 7)
+        throw fail(
+          `${a.parts.length} goals is too much for one piece of work. Keep the seven or fewer that make a useful first step, and put the rest in later.`,
+        );
+      if (!this.blank && unknown.length)
+        throw fail(`There is no block called ${unknown.join(', ')}. New blocks come with propose_change.`);
+      if (fix && (!ids.length || ids.length > 2))
+        throw fail('A fix names the one or two blocks it repairs. If it reaches further, use kind "change".');
+      const n = {
+        id: w?.id || crypto.randomBytes(4).toString('hex'),
+        title: String(a.title).slice(0, 60),
+        kind: a.kind,
+        problem: String(a.problem).slice(0, 1200),
+        parts: (a.parts || []).slice(0, 12),
+        leave_out: (a.leave_out || []).slice(0, 12),
+        assumed: (a.assumed || []).slice(0, 8),
+        later: (a.later || []).slice(0, 8),
+        scope: this.blank ? [] : ids,
+        similar: [],
+        blocks: [],
+        state: fix ? 'open' : 'confirm',
+        at: Date.now(),
+      };
       this.saved.works = [...this.saved.works.filter(x => x !== w), n];
       this.tellGuide();
       return text(
@@ -803,6 +978,10 @@ class LeadProject extends AgentProject {
       open();
       if (!this.blank) throw fail('There is already a map. Use propose_change.');
       if (!w.similar.length) throw fail(`Not yet. ${this.hint()}`);
+      if ((a.blocks || []).length > 10)
+        throw fail(
+          `${a.blocks.length} blocks is too much to approve at once. Lay out the part that is useful first, ten blocks at most. The rest comes as later pieces of work.`,
+        );
       return drawn({
         name: w.title,
         goal: w.problem,
@@ -857,6 +1036,8 @@ class LeadProject extends AgentProject {
         throw fail(
           `There is no block called ${a.block}. Blocks: ${this.map.blocks.map(x => x.id).join(', ')}.`,
         );
+      if (!this.inScope(b.id)) throw fail(this.outside(b));
+      if (this.saved.shift) throw fail(this.hint());
       const s = this.sess[b.id];
       if (s?.busy) throw fail(`${b.name}'s agent is still working. Call wait_for_agents first.`);
       if (this.working().length >= this.max)
@@ -932,7 +1113,30 @@ class LeadProject extends AgentProject {
         tests: cover.length,
       });
       this.tellGuide();
-      return text('Closed. It is in the list of changes. Ask the user what comes next.');
+      return text(
+        `Closed. It is in the list of changes. ${this.saved.later.length ? `Saved for later: ${this.saved.later.map(x => x.title).join(', ')}. ` : ''}Ask the user what comes next.`,
+      );
+    }
+    if (name === 'outside_plan') {
+      if (this.saved.shift) throw fail(this.hint());
+      if (this.blank && !w)
+        throw fail('Nothing is agreed yet, so nothing is outside it. Say it back with start_work.');
+      this.saved.shift = {
+        title: String(a.title).slice(0, 60),
+        asked: String(a.asked).slice(0, 600),
+        fit: a.fit === 'different' ? 'different' : 'bigger',
+        parts: (a.parts || []).slice(0, 7),
+        blocks: (a.blocks || []).map(slug).filter(i => this.map.blocks.some(b => b.id === i)),
+        from: who,
+      };
+      this.tellGuide();
+      return text(
+        'The user sees the choice on the map. Say in one sentence why it is outside the plan, then stop and wait.',
+      );
+    }
+    if (name === 'settle_plan') {
+      if (!this.saved.shift?.answered) throw fail('The user has not answered yet. Wait.');
+      return text(this.settle(a.choice));
     }
     if (name === 'drop_work') {
       this.dropWork();
@@ -1032,7 +1236,7 @@ class LeadProject extends AgentProject {
     if (m.method === 'tools/list')
       return ok({
         tools: Object.entries(TOOLS)
-          .filter(([n]) => (who === 'lead' ? n !== 'report' : BUILDER.includes(n)))
+          .filter(([n]) => (who === 'lead' ? !['report'].includes(n) : BUILDER.includes(n)))
           .map(([name, [description, inputSchema]]) => ({
             name,
             description,
@@ -1048,4 +1252,4 @@ class LeadProject extends AgentProject {
     return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Unknown method' } };
   }
 }
-module.exports = { LeadProject };
+module.exports = { LeadProject, approves };

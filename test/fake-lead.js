@@ -261,6 +261,9 @@ const steps = [
     if (!clean) await tool('propose_layout', LAYOUT); // refused: nothing is agreed yet
     await tool('start_work', {
       title: 'Weather station',
+      assumed: ['One phone gets the warning'],
+      later: ['Rain gauge'],
+      blocks: [],
       kind: 'new',
       problem:
         'You have plants on a balcony and lose some of them to surprise frost. You want one small sensor outside, a page that shows the last readings, and a message on your phone before it freezes.',
@@ -344,6 +347,8 @@ const steps = [
   async () => {
     await tool('start_work', {
       title: 'Add a rain gauge',
+      assumed: [],
+      blocks: ['page'],
       kind: 'change',
       problem:
         'You want to know how much rain fell overnight, so you can skip watering. The number belongs on the page you already have.',
@@ -463,6 +468,24 @@ async function builder(said) {
         JSON.stringify({ who, prompt: l, told: h.hookSpecificOutput?.additionalContext }) + '\n',
       );
     if (/hit the limit/.test(l)) return hook('StopFailure', { error: 'rate_limit' });
+    if (who === 'lead' && /language flashcards|send a text to my neighbour/.test(l)) {
+      const far = /flashcards/.test(l);
+      await tool('outside_plan', {
+        title: far ? 'Language flashcards' : 'Tell the neighbour',
+        asked: far
+          ? 'An app that teaches you Spanish with flashcards.'
+          : 'Your neighbour should get the frost warning on their phone too.',
+        fit: far ? 'different' : 'bigger',
+        parts: far ? ['Make flashcards', 'Quiz you every day'] : ['Send the warning to a second number'],
+        blocks: far ? [] : ['phone'],
+      });
+      await talk('That is outside what we agreed. You can choose what happens to it on the map.');
+      return hook('Stop', {});
+    }
+    if (/saved for later|^Never mind/.test(l)) {
+      await talk('Fine. Carrying on.');
+      return hook('Stop', {});
+    }
     if (/then I press Esc/.test(l)) return hook('Interrupt', { source: 'user', reason: 'stop' });
     if (/take an hour/.test(l)) return new Promise(() => {});
     if (/^Add a test/.test(l)) {

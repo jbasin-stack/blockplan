@@ -89,7 +89,7 @@ const wait = ms => page.waitForTimeout(ms),
     await page.click('text=Yes, that’s it');
     await has('#gate:not([hidden])');
     await idle();
-    assert.equal(await page.locator('.card.planned').count(), 6);
+    await page.waitForFunction(() => document.querySelectorAll('.card.planned').length === 6);
   });
   await step('builds each block with its own agent, side by side', async () => {
     await wait(slow * 1500);
@@ -204,12 +204,32 @@ const wait = ms => page.waitForTimeout(ms),
     await page.click('text=Allow and run');
     await has('.res.ok');
   });
+  await step('a request outside the plan becomes your choice, not work', async () => {
+    await type('also send a text to my neighbour');
+    await has('#sheet >> text=This would add');
+    await idle();
+    if (shots) await page.screenshot({ path: path.join(shots, 'bigger.png') });
+    await wait(slow * 1500);
+    await page.click('#sheet >> text=Save it for later');
+    await wait(600);
+    await idle();
+    await type('actually lets make language flashcards');
+    await has('#sheet >> text=This is a different goal');
+    await idle();
+    if (shots) await page.screenshot({ path: path.join(shots, 'different.png') });
+    await wait(slow * 1500);
+    await page.click('#sheet >> text=Never mind');
+    await wait(600);
+    await idle();
+    assert.equal(await page.locator('.card').count(), 7);
+  });
   await step('the list of changes keeps what was agreed', async () => {
     await wait(slow * 900);
     await tab('Changes');
     const t = await page.innerText('.changes');
     assert.match(t, /Add a rain gauge/);
     assert.match(t, /Weather station/);
+    assert.match(t, /Saved for later\s+Tell the neighbour/);
     await wait(slow * 900);
     await tab('Map');
     await wait(400);

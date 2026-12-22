@@ -16,4 +16,6 @@ npm run format      # before you commit
 
 The tests use `test/fake-lead.js`, a scripted stand-in with the same launch options, hooks and tools as Claude Code, so they need no account and cost nothing. On Linux without a screen, use `xvfb-run -a npm run test:app`. The example's check needs `python` on your path.
 
+`test/scope.test.js` tries to derail a project on purpose. [test/scenarios.md](test/scenarios.md) does the same by hand, with the real Claude Code. Run it after changing the rules in `lead.js`.
+
 Please open an issue before a big change.

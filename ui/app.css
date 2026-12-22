@@ -663,6 +663,25 @@ main {
   gap: 8px 20px;
   margin: 0 0 24px;
 }
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.quiet {
+  background: none;
+  color: var(--mu);
+}
+.touch {
+  margin: -10px 0 22px;
+}
+.grown {
+  color: var(--mu);
+  font-size: 13px;
+}
+.changes .row {
+  margin-top: 10px;
+}
 #gate {
   position: absolute;
   z-index: 4;
