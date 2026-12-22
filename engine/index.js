@@ -70,9 +70,28 @@ function start({ data, claude, port = 0, onNeed } = {}) {
     await writeAtomic(recentFile, JSON.stringify(recents));
     return p;
   };
-  const tick = setInterval(() => {
-    if (eng.clients.size) for (const p of eng.projects.values()) p.scan().catch(() => {});
+  let looking = false;
+  const tick = setInterval(async () => {
+    if (!eng.clients.size || looking) return;
+    looking = true;
+    await Promise.all([...eng.projects.values()].map(p => p.scan().catch(() => {})));
+    looking = false;
   }, 1000);
+  // A project on a disconnected network drive can take ages to answer. Leave it out instead of waiting.
+  const there = async l => {
+    const ok = await Promise.all(
+      l.map(x =>
+        Promise.race([
+          fsp.access(x.root).then(
+            () => true,
+            () => false,
+          ),
+          new Promise(r => setTimeout(r, 400, false)),
+        ]),
+      ),
+    );
+    return l.filter((_, i) => ok[i]);
+  };
   tick.unref();
   const server = http.createServer(async (q, r) => {
     const send = (c, o) => {
@@ -95,9 +114,11 @@ function start({ data, claude, port = 0, onNeed } = {}) {
           st = await fsp.stat(f);
         if (!st.isFile()) return send(404, { error: 'No file.' });
         const mark = u.searchParams.has('mark') && /\.html?$/i.test(f);
+        const part = !mark && /^bytes=0-(\d+)$/.exec(q.headers.range || ''),
+          size = part ? Math.min(+part[1] + 1, st.size) : st.size;
         r.writeHead(200, {
           'content-type': TYPES[path.extname(f).slice(1).toLowerCase()] || 'text/plain; charset=utf-8',
-          ...(mark ? {} : { 'content-length': st.size }),
+          ...(mark ? {} : { 'content-length': size }),
           'content-security-policy': 'sandbox allow-scripts allow-forms',
           'access-control-allow-origin': '*',
           'x-content-type-options': 'nosniff',
@@ -108,7 +129,8 @@ function start({ data, claude, port = 0, onNeed } = {}) {
             (await fsp.readFile(f, 'utf8')) +
               `<script>${fs.readFileSync(path.join(UI, 'mark.js'), 'utf8')}</script>`,
           );
-        return fs.createReadStream(f).pipe(r);
+        if (!size) return r.end();
+        return fs.createReadStream(f, { end: size - 1 }).pipe(r);
       }
       if (s[0] !== 'api') {
         const n = s.join('/') || 'index.html',
@@ -141,12 +163,8 @@ function start({ data, claude, port = 0, onNeed } = {}) {
         eng.clients.add(r);
         return q.on('close', () => eng.clients.delete(r));
       }
-      if (s[1] === 'state')
-        return send(200, {
-          recents: recents.filter(x => fs.existsSync(x.root)),
-          claude: !!findClaude(eng.claude),
-          example: EXAMPLE,
-        });
+      if (s[1] === 'state') return send(200, { recents: await there(recents), example: EXAMPLE });
+      if (s[1] === 'claude') return send(200, { found: !!findClaude(eng.claude) });
       if (s[1] === 'open' && post) return send(200, (await open(body.root)).snapshot());
       if (s[1] === 'example' && post) {
         const to = path.join(eng.data, 'examples', 'plant-monitor');

@@ -1,7 +1,7 @@
 'use strict';
 // Builds the app and installs it for you alone, with shortcuts: npm run install-app. No administrator rights needed.
 // Run it again after an update. BLOCKPLAN_INSTALL_DIR changes where it goes.
-const { spawnSync, execFileSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs'),
   os = require('os'),
   path = require('path');
@@ -35,25 +35,44 @@ const swap = (from, to) => {
   fs.rmSync(old, { recursive: true, force: true });
 };
 
-const r = spawnSync(process.execPath, [path.join(__dirname, 'package.js')], { cwd: root, stdio: 'inherit' });
-if (r.status || !fs.existsSync(built)) stop('Building the app failed. The message above says why.');
+if (process.platform === 'darwin') {
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'package.js')], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+  if (r.status || !fs.existsSync(built)) stop('Building the app failed. The message above says why.');
+} else {
+  // Electron's own program file, copied as it is and only renamed. Stamping our icon and name into it, as
+  // packagers do, makes a program no antivirus has seen before, and Windows can hold those for a long check.
+  const bare = path.dirname(require('electron')),
+    app = path.join(built, 'resources', 'app'),
+    exe = process.platform === 'win32' ? '.exe' : '';
+  console.log('Copying the app...');
+  fs.rmSync(built, { recursive: true, force: true });
+  fs.cpSync(bare, built, { recursive: true, verbatimSymlinks: true });
+  fs.renameSync(path.join(built, 'electron' + exe), path.join(built, 'Blockplan' + exe));
+  fs.rmSync(path.join(built, 'resources', 'default_app.asar'), { force: true });
+  for (const f of ['app', 'engine', 'ui', 'examples', 'package.json', 'LICENSE', 'THIRD_PARTY.md'])
+    fs.cpSync(path.join(root, f), path.join(app, f), {
+      recursive: true,
+      filter: f => !/editor\.src\.js$|__pycache__/.test(f),
+    });
+  const sdk = path.join('node_modules', '@anthropic-ai', 'claude-agent-sdk');
+  fs.cpSync(path.join(root, sdk), path.join(app, sdk), {
+    recursive: true,
+    filter: f => !/\.d\.ts$|bridge\.mjs$|browser-sdk\.js$/.test(f),
+  });
+}
 
 if (process.platform === 'win32') {
   const to = given || path.join(process.env.LOCALAPPDATA, 'Programs', 'Blockplan'),
     exe = path.join(to, 'Blockplan.exe');
   swap(built, to);
-  // Windows knows where the desktop really is, which can be inside OneDrive.
-  const ps = `$s = New-Object -ComObject WScript.Shell
-foreach ($d in 'Desktop', 'Programs') {
-  $l = $s.CreateShortcut((Join-Path ([Environment]::GetFolderPath($d)) 'Blockplan.lnk'))
-  $l.TargetPath = $env:BLOCKPLAN_EXE
-  $l.WorkingDirectory = Split-Path $env:BLOCKPLAN_EXE
-  $l.Save()
-}`;
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
-    env: { ...process.env, BLOCKPLAN_EXE: exe },
-    stdio: 'inherit',
-  });
+  console.log('Adding shortcuts. This first start is the slow one: your antivirus checks the app now.');
+  const began = Date.now(),
+    r = spawnSync(exe, ['--add-shortcuts'], { stdio: 'inherit' });
+  if (r.status) stop(`The app is in ${to}, but the shortcuts could not be made. Open Blockplan.exe there.`);
+  console.log(`Checked in ${Math.round((Date.now() - began) / 1000)} seconds.`);
   console.log(`\nInstalled in ${to}.\nOpen Blockplan from the desktop or the Start menu.`);
 } else if (process.platform === 'darwin') {
   const to = path.join(given || path.join(home, 'Applications'), 'Blockplan.app');

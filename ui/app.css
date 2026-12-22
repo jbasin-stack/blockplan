@@ -1505,3 +1505,17 @@ kbd {
 .vfar .c h3 {
   visibility: hidden;
 }
+
+.boot {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  color: var(--mu);
+  margin-top: 24vh;
+}
+.boot img {
+  animation: p 0.9s infinite alternate;
+}
+.none.load {
+  background: linear-gradient(90deg, transparent, var(--card), transparent) 0 0/50% 100% no-repeat;
+}

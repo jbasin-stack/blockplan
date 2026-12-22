@@ -96,6 +96,7 @@ class Project {
     return where && where !== 'main' && fs.existsSync(this.tree(where)) ? this.tree(where) : this.root;
   }
   async open() {
+    const git = this.gitInfo();
     try {
       this.map = cleanMap(JSON.parse(await fsp.readFile(this.mapFile, 'utf8')));
       this.drawn = false;
@@ -106,9 +107,14 @@ class Project {
       this.drawn = true;
     }
     this.mapTime = this.mtime(this.mapFile);
-    await this.gitInfo();
-    await this.scan(true);
+    await Promise.all([git, this.scan(true)]);
     return this;
+  }
+  changed(f) {
+    return fsp.stat(f).then(
+      s => s.mtimeMs,
+      () => 0,
+    );
   }
   mtime(f) {
     try {
@@ -119,6 +125,16 @@ class Project {
   }
   async gitInfo() {
     try {
+      // one git start instead of three: each one is slow on Windows
+      const [root, , name] = (
+        await this.git(['rev-parse', '--show-toplevel', 'HEAD', '--abbrev-ref', 'HEAD']).catch(() => '')
+      ).split('\n');
+      if (name && real(root) === real(this.root)) {
+        this.gitOk = true;
+        this.gitWhy = '';
+        this.branch = name.trim();
+        return;
+      }
       const top = (await this.git(['rev-parse', '--show-toplevel'])).trim();
       this.gitOk = real(top) === real(this.root);
       this.gitWhy = this.gitOk
@@ -158,7 +174,11 @@ class Project {
   async files() {
     let l;
     try {
-      l = (await this.git(['ls-files', '-z', '-co', '--exclude-standard'])).split('\0').filter(Boolean);
+      const [all, gone] = await Promise.all(
+        [['-co', '--exclude-standard'], ['-d']].map(a => this.git(['ls-files', '-z', ...a])),
+      );
+      const lost = new Set(gone.split('\0'));
+      l = all.split('\0').filter(f => f && !lost.has(f));
     } catch {
       l = [];
       const walk = async (d, r) => {
@@ -171,10 +191,7 @@ class Project {
       };
       await walk(this.root, '');
     }
-    return [...new Set(l)]
-      .filter(f => fs.existsSync(path.join(this.root, f)))
-      .sort()
-      .slice(0, 8000);
+    return [...new Set(l)].sort().slice(0, 8000);
   }
   async setMap(m) {
     this.map = cleanMap(m);
@@ -210,14 +227,18 @@ class Project {
   // Watches each block's picture, in your copy and the agent's.
   async scan(quiet) {
     let hit = false;
-    for (const b of this.map.blocks) {
+    const look = async b => {
       const w = this.saved.blocks[b.id],
         rel = /^http:/.test(b.preview) ? '' : b.preview,
         own = b.files.filter(f => !f.endsWith('/')).slice(0, 12),
         agent = w && (w.changed.length || this.procs[b.id]);
-      const v = [this.root, ...(agent ? [this.tree(b.id)] : [])]
-        .map(r => [rel, ...own].map(f => (f ? this.mtime(path.join(r, f)) : 0)).join())
-        .join('|');
+      const v = (
+        await Promise.all(
+          [this.root, ...(agent ? [this.tree(b.id)] : [])].map(async r =>
+            (await Promise.all([rel, ...own].map(f => (f ? this.changed(path.join(r, f)) : 0)))).join(),
+          ),
+        )
+      ).join('|');
       if (this.live[b.id]?.ver !== v) {
         this.live[b.id] = {
           ver: v,
@@ -227,7 +248,8 @@ class Project {
         };
         hit = true;
       }
-    }
+    };
+    await Promise.all(this.map.blocks.map(look));
     if (this.mapTime !== this.mtime(this.mapFile)) {
       this.mapTime = this.mtime(this.mapFile);
       try {

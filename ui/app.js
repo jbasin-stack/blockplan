@@ -161,8 +161,9 @@
     frame(n, where, f, v, mark) {
       n.src = this.url(where, f, v) + (mark ? '&mark=1' : '');
     },
-    async get(where, f, v) {
-      const r = await fetch(this.url(where, f, v));
+    // start: only the first part of the file, which is all a card shows
+    async get(where, f, v, start) {
+      const r = await fetch(this.url(where, f, v), start ? { headers: { range: 'bytes=0-15999' } } : {});
       if (!r.ok) throw new Error('missing');
       return r;
     },
@@ -391,7 +392,7 @@
       H = box.clientHeight || (big ? 246 : 112);
     try {
       if (kind === 'web' || kind === 'phone') {
-        if (!isUrl(b.preview)) await net.get(where, b.preview, ver); // a missing file should say so, not show an error page
+        if (!isUrl(b.preview)) await net.get(where, b.preview, ver, true); // a missing file should say so, not show an error page
         const ph = kind === 'phone',
           w = ph ? 390 : 1200,
           z = ph ? (big ? (H - 16) / 844 : 0.33) : W / w,
@@ -409,14 +410,14 @@
         return box.replaceChildren(f);
       }
       if (kind === 'image') {
-        const m = el('img', { alt: `${b.name} preview`, draggable: false });
+        const m = el('img', { alt: `${b.name} preview`, draggable: false, decoding: 'async' });
         m.onerror = () => none('Nothing here yet');
         // a tall screenshot would shrink to a sliver, so a card shows its top instead
         m.onload = () => !big && m.classList.toggle('tall', m.naturalHeight > m.naturalWidth);
         m.src = net.url(where, b.preview, ver);
         return box.replaceChildren(m);
       }
-      const r = await net.get(where, b.preview, ver);
+      const r = await net.get(where, b.preview, ver, !big && kind !== 'cad');
       if (kind === 'cad') {
         const d = await r.arrayBuffer();
         if (big) {
@@ -483,6 +484,38 @@
       );
     }
   }
+  // Cards load their pictures a few at a time, once the map is drawn, so opening a big project never freezes.
+  const queue = new Map();
+  let busy = 0;
+  const soon = (box, ...a) => {
+    if (!box.firstChild) box.replaceChildren(el('div.none.load'));
+    queue.delete(box);
+    queue.set(box, a);
+    if (!soon.t) soon.t = requestAnimationFrame(() => setTimeout(() => ((soon.t = 0), next())));
+  };
+  const next = async () => {
+    while (busy < 4 && queue.size) {
+      const [box, a] = queue.entries().next().value;
+      queue.delete(box);
+      if (!box.isConnected) continue;
+      busy++;
+      show(box, ...a)
+        .then(() => {
+          const n = box.querySelector('iframe,img');
+          return (
+            n &&
+            Promise.race([
+              new Promise(r => n.addEventListener('load', r, { once: true })),
+              new Promise(r => setTimeout(r, 1200)),
+            ])
+          );
+        })
+        .finally(() => {
+          busy--;
+          next();
+        });
+    }
+  };
   const STAT = {
     working: 'Working',
     asking: 'Needs an answer',
@@ -649,7 +682,7 @@
     const v = [b.kind, b.preview, s.where, s.ver].join('|');
     if (c.v !== v) {
       c.v = v;
-      show(c.n.querySelector('.th'), b, s.where || 'main', s.ver);
+      soon(c.n.querySelector('.th'), b, s.where || 'main', s.ver);
     }
   }
   function lines(L) {
@@ -876,16 +909,23 @@
     );
   }
   function place() {
-    const c = $('#cv');
+    const c = $('#cv'),
+      w = $('#w');
     if (!c) return;
-    $('#w').style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
-    const d = 24 * view.k * (view.k < 0.5 ? 3 : 1);
-    c.style.backgroundSize = `${d}px ${d}px`;
+    w.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
     c.style.backgroundPosition = `${view.x}px ${view.y}px`;
-    $('#w').style.setProperty('--k', view.k);
-    $('#w').className = view.k < 0.3 ? 'far vfar' : view.k < 0.5 ? 'far' : view.k >= 1.6 ? 'near' : '';
-    const z = $('#z');
-    if (z) z.textContent = Math.round(view.k * 100) + '%';
+    // Everything below depends on the zoom alone. Skipping it while the map slides saves restyling every block.
+    if (w.zoom !== view.k) {
+      w.zoom = view.k;
+      const d = 24 * view.k * (view.k < 0.5 ? 3 : 1);
+      c.style.backgroundSize = `${d}px ${d}px`;
+      w.style.setProperty('--k', view.k);
+      w.classList.toggle('far', view.k < 0.5);
+      w.classList.toggle('vfar', view.k < 0.3);
+      w.classList.toggle('near', view.k >= 1.6);
+      const z = $('#z');
+      if (z) z.textContent = Math.round(view.k * 100) + '%';
+    }
     keepView();
   }
   const keepView = () => {
@@ -2129,8 +2169,21 @@
       ic('doc'),
       el('span', {}, label),
     );
+  // The editor is most of the page's code, so it loads when you first open a file.
+  const editor = () =>
+    window.CM ||
+    (editor.p ||= new Promise((ok, no) => {
+      const n = el('script', { src: 'editor.js' });
+      n.onload = ok;
+      n.onerror = () => {
+        editor.p = null;
+        no(new Error('The editor could not be loaded.'));
+      };
+      document.head.append(n);
+    }));
   const openFile = on(async (f, where = 'main', ln) => {
     const k = where + ':' + f;
+    await editor();
     if (!opened.some(o => o.k === k)) {
       const r = await api(`file?where=${encodeURIComponent(where)}&path=${encodeURIComponent(f)}`);
       opened.push({ k, f, where, text: r.text, time: r.time });
@@ -2700,7 +2753,24 @@
         el('div', { id: 'start' }, el('p', {}, e.message || 'Blockplan is not running.')),
       );
     }
-    const back = P;
+    const back = P,
+      missing = el('div');
+    // Looking for Claude Code can be slow when PATH has network folders, so the page doesn't wait for it.
+    if (!demo)
+      net
+        .call('claude')
+        .then(
+          c =>
+            c.found ||
+            missing.append(
+              el(
+                'p',
+                { style: 'color:var(--am)' },
+                'Claude Code was not found, so agents will not run yet. Install it, sign in, then restart Blockplan.',
+              ),
+            ),
+        )
+        .catch(() => {});
     const choose = async () => {
       if (window.desktop) return open(await desktop.pick());
       ask(
@@ -2731,13 +2801,7 @@
                 'Try the example',
               ),
             ),
-          !demo &&
-            !s.claude &&
-            el(
-              'p',
-              { style: 'color:var(--am)' },
-              'Claude Code was not found, so agents will not run yet. Install it, sign in, then restart Blockplan.',
-            ),
+          missing,
           s.recents.length > 0 && el('h2', { style: 'font-size:16px' }, 'Projects'),
           el(
             'ul',
@@ -2830,5 +2894,5 @@
       load(p);
       demo.ready?.();
     });
-  else home();
+  else home().then(() => window.desktop?.usable?.());
 })();
