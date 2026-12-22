@@ -44,8 +44,16 @@ function command(bin, args) {
     delete env[k];
   bin = realClaude(bin);
   const js = /\.[cm]?js$/i.test(bin);
-  if (js) env.ELECTRON_RUN_AS_NODE = '1';
-  return { file: js ? process.execPath : bin, args: js ? [bin, ...args] : args, env };
+  let node = process.execPath;
+  // On Windows our own program can't print to a terminal, so a script needs the real Node.
+  if (js && WIN)
+    node =
+      (process.env.PATH || '')
+        .split(path.delimiter)
+        .map(d => d && path.join(d, 'node.exe'))
+        .find(f => f && fs.existsSync(f)) || node;
+  if (js && node === process.execPath) env.ELECTRON_RUN_AS_NODE = '1';
+  return { file: js ? node : bin, args: js ? [bin, ...args] : args, env };
 }
 function launch(bin, args, cwd) {
   const c = command(bin, args);

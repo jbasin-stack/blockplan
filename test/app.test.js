@@ -25,6 +25,8 @@ const step = async (name, fn) => {
   } catch (e) {
     console.log('FAIL ' + name);
     await page.screenshot({ path: path.join(T, 'failure.png') }).catch(() => {});
+    console.log((await buffer().catch(() => '')).slice(-1500));
+    console.log((await page.innerText('body').catch(() => '')).slice(0, 1500));
     throw e;
   }
 };
