@@ -42,6 +42,12 @@ const wait = ms => page.waitForTimeout(ms),
     await page.click('#terms');
     await page.keyboard.type(t, { delay: slow ? 28 : 0 });
     await page.keyboard.press('Enter');
+    // A session that was just opened again can take a moment before it starts on this.
+    await page
+      .waitForFunction(() => document.querySelector('#lstate').textContent === 'Working', null, {
+        timeout: 5000,
+      })
+      .catch(() => {});
   },
   tab = n => page.click(`#tabs .tab >> text="${n}"`),
   buffer = () => page.evaluate(() => document.querySelector('.term:not([hidden]) .xterm-rows').textContent);
@@ -159,7 +165,9 @@ const wait = ms => page.waitForTimeout(ms),
     assert.match(await page.innerText('.st.on'), /Dashboard/);
     await type('make the temperature bigger');
     await idle();
-    assert.match(await buffer(), /much larger now/);
+    await page.waitForFunction(() =>
+      document.querySelector('.term:not([hidden]) .xterm-rows').textContent.includes('much larger now'),
+    );
     assert.match(fs.readFileSync(path.join(project, 'blocks/page/index.html'), 'utf8'), /190px/);
     await wait(slow * 900);
     await page.click('#who >> text=Lead');

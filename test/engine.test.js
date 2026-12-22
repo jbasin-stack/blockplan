@@ -18,7 +18,15 @@ const call = async (p, body, h = {}) => {
   });
   return { c: r.status, ...(await r.json()) };
 };
-const st = async b => (await call('open', { root })).blocks[b],
+const st = async b => {
+    for (let i = 0; ; i++) {
+      const r = await call('open', { root });
+      if (r.blocks) return r.blocks[b];
+      console.log(`open failed (${r.c}): ${r.error}`);
+      if (i === 4) throw new Error(r.error);
+      await wait(200);
+    }
+  },
   until = async (b, f) => {
     for (let i = 0; i < 80; i++) {
       const s = await st(b);
