@@ -10,21 +10,18 @@
   <body>
     <header id="bar">
       <button id="proj" aria-haspopup="true">Blockplan</button>
-      <ol id="stages" aria-label="Stages"></ol>
+      <div id="tabs" role="tablist"></div>
       <button id="view" aria-haspopup="true">View</button>
     </header>
     <main>
-      <section id="work">
-        <div id="tabs" role="tablist"></div>
-        <div id="pages"></div>
-      </section>
+      <section id="work"><div id="pages"></div></section>
       <div id="grip" role="separator" aria-label="Resize the terminal"></div>
       <section id="lead" aria-label="Terminal">
         <div id="lbar">
-          <span id="ltitle">Terminal</span><span id="lstate" role="status"></span
-          ><button id="again" hidden>New session</button>
+          <div id="who" role="tablist" aria-label="Sessions"></div>
+          <span id="lstate" role="status"></span><button id="again" hidden>New session</button>
         </div>
-        <div id="term"></div>
+        <div id="terms"></div>
         <div id="nolead"></div>
       </section>
     </main>

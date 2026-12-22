@@ -1,5 +1,5 @@
 'use strict';
-// Drives the real desktop app through all five stages, with a stand-in for Claude Code in its terminal.
+// Drives the real desktop app through two pieces of work, with a stand-in for Claude Code in its terminal.
 // Linux without a screen: xvfb-run npm run test:app
 const { _electron } = require('playwright');
 const assert = require('assert');
@@ -37,12 +37,12 @@ const wait = ms => page.waitForTimeout(ms),
     });
   },
   type = async t => {
-    await page.click('#term');
+    await page.click('#terms');
     await page.keyboard.type(t, { delay: slow ? 28 : 0 });
     await page.keyboard.press('Enter');
   },
   tab = n => page.click(`#tabs .tab >> text="${n}"`),
-  now = () => page.innerText('#stages .now');
+  buffer = () => page.evaluate(() => document.querySelector('.term:not([hidden]) .xterm-rows').textContent);
 
 (async () => {
   app = await _electron.launch({
@@ -66,10 +66,9 @@ const wait = ms => page.waitForTimeout(ms),
   await step('opens to a blank sheet and starts Claude Code in the terminal', async () => {
     await page.click('#nolead button.main');
     await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('Stand-in'));
-    assert.equal(await now(), 'Problem');
     assert.equal(await page.locator('.card').count(), 0);
   });
-  await step('says the problem back and waits for you', async () => {
+  await step('says the work back and waits for you', async () => {
     await type('I want a weather station that warns me before frost kills my plants');
     await idle();
     await wait(slow * 900);
@@ -79,20 +78,28 @@ const wait = ms => page.waitForTimeout(ms),
   });
   await step('looks at similar projects, then proposes a layout', async () => {
     await wait(slow * 1500);
-    await page.click('text=That’s the problem');
+    await page.click('text=Yes, that’s it');
     await has('#gate:not([hidden])');
     await idle();
     assert.equal(await page.locator('.card.planned').count(), 6);
-    assert.equal(await now(), 'Layout');
   });
-  await step('builds after you approve, with pictures on the map', async () => {
+  await step('builds each block with its own agent, side by side', async () => {
     await wait(slow * 1500);
-    await page.click('text=Approve and build');
-    if (slow) await has('.card .pic');
-    await page.waitForFunction(() => document.querySelector('#stages .now')?.textContent === 'Test', null, {
-      timeout: 90000,
-    });
+    await page.click('#gate button.main');
+    await has('.card.busy');
+    if (shots) {
+      await wait(slow * 900);
+      await page.screenshot({ path: path.join(shots, 'working.png') });
+    }
+    await has('#who >> text=Dashboard', { timeout: 90000 });
+    await wait(300);
     await idle();
+    await has('#web');
+    await tab('Map');
+    await has('.tbar');
+    assert.equal(await page.locator('.card.built').count(), 6);
+    assert.ok((await page.locator('.st').count()) >= 4);
+    await tab('Browser');
   });
   await step('opens the page in its own browser', async () => {
     await has('#web');
@@ -141,11 +148,71 @@ const wait = ms => page.waitForTimeout(ms),
     await wait(slow * 900);
     await page.click('.tbar >> text=Run');
     await has('.res.ok');
-    assert.equal(await page.locator('#stages .done').count(), 5);
+  });
+  await step('talks to one block’s own agent', async () => {
+    await wait(slow * 900);
+    await page.hover('[data-id=page] header');
+    await page.click('[data-id=page] .talk');
+    await wait(500);
+    assert.match(await page.innerText('.st.on'), /Dashboard/);
+    await type('make the temperature bigger');
+    await idle();
+    assert.match(await buffer(), /much larger now/);
+    assert.match(fs.readFileSync(path.join(project, 'blocks/page/index.html'), 'utf8'), /190px/);
+    await wait(slow * 900);
+    await page.click('#who >> text=Lead');
+  });
+  await step('closes that work, then adds a block to the same map', async () => {
+    await page.selectOption('.tbar select', 'a-broken-reading');
+    await page.click('.tbar >> text=Run');
+    await has('.res.ok');
+    await page.selectOption('.tbar select', 'a-cold-evening');
+    await page.click('.tbar >> text=Run');
+    await wait(1500);
+    await has('.res.ok');
+    await type('That works, thanks');
+    await idle();
+    assert.equal(await page.locator('#now:not([hidden])').count(), 0);
+    await wait(slow * 900);
+    await type('I also want to know how much it rained');
+    await has('#sheet.over article button.main');
+    await idle();
+    if (shots) await page.screenshot({ path: path.join(shots, 'again.png') });
+    await wait(slow * 1500);
+    await page.click('text=Yes, that’s it');
+    await has('#gate:not([hidden])');
+    await idle();
+    assert.equal(await page.locator('.card.planned').count(), 1);
+    if (shots) await page.screenshot({ path: path.join(shots, 'change.png') });
+    await wait(slow * 1500);
+    await page.click('#gate button.main');
+    await has('[data-id=rain].built', { timeout: 60000 });
+    await idle();
+    await wait(slow * 900);
+    await page.selectOption('.tbar select', 'a-wet-night');
+    await page.click('.tbar >> text=Run');
+    await page.click('text=Allow and run');
+    await has('.res.ok');
+  });
+  await step('the list of changes keeps what was agreed', async () => {
+    await wait(slow * 900);
+    await tab('Changes');
+    const t = await page.innerText('.changes');
+    assert.match(t, /Add a rain gauge/);
+    assert.match(t, /Weather station/);
+    await wait(slow * 900);
+    await tab('Map');
+    await wait(400);
   });
   await step('a block shows its picture, last data, files and log; files open and save', async () => {
     await wait(slow * 1200);
+    await page.selectOption('.tbar select', 'a-cold-evening');
+    await page.click('.tbar >> text=Run');
+    await wait(1200);
+    await has('.res.ok');
     await page.click('[data-id=alerts] header');
+    await wait(300);
+    if (shots) await page.screenshot({ path: path.join(shots, 'block.png') });
     assert.match(await page.innerText('.info'), /"change": -5\.4/);
     await page.click('.files >> text=blocks/alerts/alerts.js');
     await page.click('.cm-content');
@@ -171,13 +238,13 @@ const wait = ms => page.waitForTimeout(ms),
         await wait(700);
       },
       before = await where(),
-      wires = () => page.locator('.wire').count(),
+      wires = async () => (await page.locator('.wire').count()) + (await page.locator('.tag.out').count()),
       n = await wires();
     await pull('alerts.alert', 'page.trend');
     assert.equal(await wires(), n);
     assert.match(await page.innerText('#toast'), /can't join/);
     await pull('cleanup.reading', 'page.trend');
-    assert.equal((await wires()) + (await page.locator('.tag.out').count()), n + 1);
+    assert.equal(await wires(), n + 1);
     assert.equal(await where(), before);
   });
   await step('opens the same project again, dark, terminal at the bottom', async () => {

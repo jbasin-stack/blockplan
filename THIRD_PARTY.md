@@ -5,8 +5,10 @@
 | [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) | [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance), not open source | Talking to Claude Code. npm installs it; this repository doesn't include it. |
 | [Electron](https://github.com/electron/electron) | MIT | The desktop window |
 | [CodeMirror](https://codemirror.net) | MIT | The code editor |
-| [Inter Tight](https://github.com/rsms/inter) | [SIL OFL 1.1](ui/fonts/LICENSE-inter-tight.txt) | Text |
-| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | [SIL OFL 1.1](ui/fonts/LICENSE-jetbrains-mono.txt) | Code |
+| [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) | [SIL OFL 1.1](ui/fonts/LICENSE-schibsted-grotesk.txt) | Text |
+| [IBM Plex Mono](https://github.com/IBM/plex) | [SIL OFL 1.1](ui/fonts/LICENSE-ibm-plex.txt) | Code and the terminal |
+| [xterm.js](https://xtermjs.org), [node-pty](https://github.com/microsoft/node-pty) | MIT | The terminal |
+| [elkjs](https://github.com/kieler/elkjs) | EPL 2.0 | Laying out the map |
 | [esbuild](https://esbuild.github.io), [Prettier](https://prettier.io) | MIT | Building and formatting |
 | [Playwright](https://playwright.dev) | Apache 2.0 | Testing |
 

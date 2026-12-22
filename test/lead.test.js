@@ -1,5 +1,5 @@
 'use strict';
-// The guided part: stages, refusals, and tests that pass real data between real programs.
+// The guided part: agreeing on work, refusals, agents, and tests that pass real data between real programs.
 const { test, before, after } = require('node:test'),
   A = require('node:assert'),
   fs = require('fs'),
@@ -21,7 +21,7 @@ const open = () => call('open', { root }),
   p = (what, body) => call(`p/${id}/${what}`, body),
   type = text => p('term', { type: text, enter: true });
 const until = async (f, why) => {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 300; i++) {
     const s = await open();
     if (f(s.guide, s)) return s;
     await wait(100);
@@ -50,41 +50,63 @@ after(() => {
   setTimeout(() => process.exit(), 500).unref();
 });
 
-test('it starts blank, and refuses files before anything is approved', async () => {
-  let s = await open();
-  A.equal(s.guide.stage, 'problem');
+const free = g => !g.agents.lead?.busy;
+test('it starts blank, and refuses files before anything is agreed', async () => {
+  const s = await open();
+  A.equal(s.guide.work, null);
   A.equal((await p('term', { start: true, cols: 90, rows: 30 })).code, 200);
-  await until(g => g.on, 'running');
+  await until(g => g.agents.lead?.on, 'running');
   await type('a weather station');
-  await until(g => !g.busy && fs.existsSync(log) && seen().some(l => l.name === 'Write'), 'first answer');
+  await until(g => free(g) && fs.existsSync(log) && seen().some(l => l.name === 'Write'), 'first answer');
   A.match(refused('Write')[0], /too early for writing files/);
   A.ok(!fs.existsSync(path.join(root, 'index.html')));
 });
-test('the problem needs your yes, and similar projects come before a layout', async () => {
+test('the work needs your yes, and similar projects come before a layout', async () => {
   await type('frost, on my phone');
-  let s = await until(g => g.ask === 'problem' && !g.busy, 'the problem');
-  A.match(refused('propose_layout')[0], /Stage 1 of 5/);
+  let s = await until(g => g.ask === 'work' && free(g), 'the work');
+  A.match(refused('propose_layout')[0], /start_work/);
   A.equal((await p('agree', {})).code, 200);
-  s = await until(g => g.ask === 'layout' && !g.busy, 'the layout');
-  A.match(refused('propose_layout')[1], /Stage 2 of 5/);
+  s = await until(g => g.ask === 'layout' && free(g), 'the layout');
+  A.match(refused('propose_layout')[1], /similar projects/);
   A.match(refused('propose_layout')[2], /same type/);
-  A.equal(s.guide.brief.similar.length, 2);
+  A.equal(s.guide.work.similar.length, 2);
   A.equal(s.guide.draft.blocks.length, 6);
 });
-test('typing yes approves it too, files need a block, and nothing of ours lands in the project', async () => {
+test('each block is built by its own agent, which only writes its own files', async () => {
   await type('looks good');
-  const s = await until((g, s) => g.stage === 'test' && !g.busy && s.map.tests?.length, 'everything built');
-  A.match(refused('Write')[1], /belong to any block/);
+  const s = await until((g, s) => free(g) && s.map.tests?.length, 'everything built');
+  A.match(
+    refused('Write').find(t => /notes/.test(t)),
+    /belong to any block/,
+  );
+  A.match(
+    refused('Write').find(t => /blocks\/page/.test(t)),
+    /you only own sensor/,
+  );
   A.match(refused('update_block')[0], /way to run/);
+  A.match(
+    refused('send_agent').find(t => /limit/.test(t)),
+    /3 agents/,
+  );
+  A.ok(refused('send_agent').some(t => /Only the lead/.test(t)));
+  A.match(refused('finish_work')[0], /have to pass first/);
   A.deepEqual(
     s.map.blocks.map(b => b.state),
     Array(6).fill('built'),
   );
-  A.ok(fs.existsSync(path.join(root, 'blocks/page/index.html')));
+  A.equal(
+    new Set(
+      seen()
+        .filter(l => l.name === 'Write' && !l.error)
+        .map(l => l.who),
+    ).size,
+    0,
+  ); // only refusals are logged
+  A.match(fs.readFileSync(path.join(root, 'blocks/page/index.html'), 'utf8'), /Balcony/);
   A.deepEqual(fs.readdirSync(root).sort(), ['blocks', 'data']);
 });
 test('a test passes real data, stops where it breaks, and never writes to the chat', async () => {
-  const prompts = () => seen().filter(l => l.prompt).length,
+  const prompts = () => seen().filter(l => l.prompt && l.who === 'lead').length,
     n = prompts();
   let r = await p('test', { id: 'a-cold-evening' });
   A.equal(r.allow.length, 5); // you allow the commands first
@@ -95,12 +117,57 @@ test('a test passes real data, stops where it breaks, and never writes to the ch
   A.deepEqual(r.steps[1].gave, { reading: { celsius: 2.4, humidity: 81, time: '22:00' } });
   A.equal(prompts(), n);
   await type('why did it fail?');
-  await until(g => !g.busy && prompts() > n && seen().at(-1).name === 'update_block', 'the fix');
+  await until(
+    g => free(g) && prompts() > n && seen().some(l => /now gives/.test(l.args?.summary)),
+    'the fix',
+  );
   for (let i = 0; i < 2; i++) {
     r = await p('test', { id: 'a-cold-evening' }); // twice, because a test must not change its own answer
     A.equal(r.ok, true, JSON.stringify(r.stopped || r.checks));
   }
+  await p('test', { id: 'a-broken-reading' });
   A.equal(fs.readFileSync(path.join(root, 'data/history.csv'), 'utf8').trim().split('\n').length, 4);
+});
+test('work closes, and the next piece starts on the same map', async () => {
+  await type('great');
+  let s = await until(g => free(g) && !g.work, 'closed');
+  A.equal(s.guide.works[0].title, 'Weather station');
+  A.equal(s.guide.works[0].tests, 2);
+  await type('I also want to measure rain');
+  s = await until(g => g.ask === 'work' && free(g), 'the second piece');
+  A.equal(s.map.blocks.length, 6);
+  await type('yes');
+  s = await until(g => g.ask === 'layout' && free(g), 'the change');
+  A.match(refused('propose_change')[0], /similar projects first/);
+  A.deepEqual(s.guide.adds, ['rain']);
+  A.equal(s.map.blocks.length, 6); // only a proposal so far
+  await p('agree', {});
+  s = await until((g, s) => free(g) && s.map.tests.length === 3, 'the gauge');
+  A.equal(s.map.blocks.length, 7);
+  A.ok(s.map.blocks.find(b => b.id === 'page').gets.some(q => q.id === 'rainfall'));
+  const r = await p('test', { id: 'a-wet-night', allow: true });
+  A.equal(r.ok, true, JSON.stringify(r));
+  A.equal((await p('drop', {})).code, 200);
+});
+test('you can talk to a block’s own agent, and the lead hears about it', async () => {
+  const f = path.join(root, 'blocks/page/index.html');
+  A.equal((await p('term', { who: 'page', stop: true })).code, 200);
+  await p('term', { who: 'page', start: true, cols: 80, rows: 20 }); // closed and opened again
+  await until(g => g.agents.page.on, 'its session');
+  await wait(400);
+  await p('term', { who: 'page', type: 'make the number bigger', enter: true });
+  const s = await until(
+    (g, s) =>
+      !g.agents.page.busy &&
+      /190px/.test(fs.readFileSync(f, 'utf8')) &&
+      s.map.blocks.find(b => b.id === 'page').state === 'built',
+    'the bigger number',
+  );
+  A.equal(s.guide.works[0].kind, 'direct');
+  A.equal(s.guide.works[0].title, 'make the number bigger');
+  await type('anything new?');
+  await until(g => free(g) && seen().some(l => l.prompt === 'anything new?'), 'the lead');
+  A.match(seen().find(l => l.prompt === 'anything new?').told, /page: "make the number bigger"/);
 });
 test('a map an older version left in a project is moved out, and only shared if you say so', async () => {
   const { execFileSync } = require('child_process'),
@@ -135,7 +202,7 @@ test('outsiders get nothing', async () => {
   for (const auth of [undefined, 'Bearer nope'])
     A.equal(
       (
-        await fetch(`${at}/lead/${id}/mcp`, {
+        await fetch(`${at}/lead/${id}/lead/mcp`, {
           method: 'POST',
           headers: auth ? { authorization: auth } : {},
           body: '{}',

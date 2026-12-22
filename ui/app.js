@@ -98,41 +98,36 @@
     V = { x: 0, y: 0, k: 1 },
     moved = false, // you panned or zoomed, so leave the view alone
     test = null,
+    logOn = true,
     page = { url: '', name: '', w: 0 };
   const draft = () => P?.guide.draft,
     map = () => draft() || (P && !P.drawn ? P.map : { groups: [], blocks: [], links: [] }),
+    agent = id => P?.guide.agents[id] || {},
+    isNew = id => !!draft() && P.guide.adds.includes(id),
     B = id => map().blocks.find(b => b.id === id),
     ver = id => P.blocks[id]?.ver || '',
     json = (v, n = 90) => {
       const s = JSON.stringify(v) ?? '';
       return s.length > n ? s.slice(0, n - 1) + '…' : s;
+    },
+    // Data as a person would read it: celsius 2.4, humidity 81
+    plain = v =>
+      Array.isArray(v)
+        ? v.map(plain).join(', ')
+        : v && typeof v === 'object'
+          ? Object.entries(v)
+              .map(([k, x]) => `${k} ${x && typeof x === 'object' ? `(${plain(x)})` : x}`)
+              .join(', ')
+          : String(v ?? ''),
+    given = g => {
+      const l = Object.entries(g || {});
+      return l.length === 1 ? plain(l[0][1]) : plain(g);
     };
 
   // ---------------------------------------------------------------- top bar and tabs
-  const NAMES = {
-    problem: 'Problem',
-    similar: 'Similar projects',
-    layout: 'Layout',
-    build: 'Build',
-    test: 'Test',
-  };
   function bar() {
-    $('#proj').textContent = P ? P.map.brief?.name || P.guide.brief?.name || P.name : 'Open a project';
-    document.title = P ? `${$('#proj').textContent} – Blockplan` : 'Blockplan';
-    const at = P ? P.guide.stages.indexOf(P.guide.stage) : -1,
-      ran = P?.map.tests?.length && P.guide.run?.ok;
-    $('#stages').replaceChildren(
-      ...Object.values(NAMES).map((n, i) =>
-        el(
-          'li',
-          {
-            class: i < at || (i === 4 && ran) ? 'done' : i === at ? 'now' : '',
-            'aria-current': i === at ? 'step' : null,
-          },
-          n,
-        ),
-      ),
-    );
+    $('#proj').textContent = P?.name || 'Open a project';
+    document.title = P ? `${P.name} – Blockplan` : 'Blockplan';
     const t = (id, name, shut) =>
       el(
         'div.tab',
@@ -142,6 +137,7 @@
       );
     $('#tabs').replaceChildren(
       t('map', 'Map'),
+      t('changes', 'Changes'),
       t('browser', 'Browser'),
       ...open.map(o =>
         t(
@@ -180,15 +176,18 @@
           ? mapPage()
           : tab === 'browser'
             ? browserPage()
-            : o.kind === 'block'
-              ? el('div.block')
-              : el('div.file');
+            : tab === 'changes'
+              ? el('div.changes')
+              : o.kind === 'block'
+                ? el('div.block')
+                : el('div.file');
       n.dataset.page = tab;
       box.append(n);
       if (o?.kind === 'file') filePage(n, o);
     }
     for (const x of box.children) x.hidden = x !== n;
     if (tab === 'map') draw();
+    if (tab === 'changes') changes(n);
     const o = open.find(x => x.id === tab);
     if (o?.kind === 'block') blockPage(n, o.key);
   }
@@ -215,7 +214,7 @@
         ),
       );
     document.body.append(m);
-    m.style.top = r.bottom + 2 + 'px';
+    m.style.top = r.bottom + 4 + 'px';
     m.style.left = Math.min(r.left, innerWidth - m.offsetWidth - 8) + 'px';
     m.querySelector('button')?.focus();
     setTimeout(() =>
@@ -312,6 +311,8 @@
         { id: 'map' },
         el('div', { id: 'world' }, sv('svg', { id: 'lines' }), el('div', { id: 'nodes' })),
         el('div', { id: 'sheet' }),
+        el('div', { id: 'now', hidden: true }),
+        el('div', { id: 'gate', hidden: true }),
         el(
           'div',
           { id: 'zoom' },
@@ -320,7 +321,6 @@
           el('button', { 'aria-label': 'Zoom in', onclick: () => zoom(V.k * 1.25) }, '+'),
         ),
       ),
-      el('div', { id: 'gate', hidden: true }),
       el('div', { id: 'tests', hidden: true }),
     );
     const M = $('#map', n);
@@ -337,7 +337,7 @@
       }
     };
     M.onpointerdown = e => {
-      if (e.target.closest('button,a,input,select,.card,.hit,#sheet>*,form')) return;
+      if (e.target.closest('button,a,input,select,.card,.hit,#sheet>*,#gate,#now,form')) return;
       const o = [e.clientX - V.x, e.clientY - V.y];
       drag(z => {
         moved = true;
@@ -369,9 +369,6 @@
     if (!w) return;
     w.style.transform = `translate(${V.x}px,${V.y}px) scale(${V.k})`;
     w.classList.toggle('far', V.k < 0.62);
-    $('#map').style.setProperty('--gx', V.x + 'px');
-    $('#map').style.setProperty('--gy', V.y + 'px');
-    $('#map').style.setProperty('--g', 24 * V.k * (V.k < 0.5 ? 4 : 1) + 'px');
     $('#pct').textContent = Math.round(V.k * 100) + '%';
   };
   function zoom(k, x, y) {
@@ -388,13 +385,27 @@
   function fit() {
     const r = $('#map').getBoundingClientRect();
     if (!G || !r.width) return;
-    V.k = Math.max(0.2, Math.min(1.1, (r.width - 40) / (G.w + G.pad), (r.height - 60) / G.h));
+    V.k = Math.max(
+      0.2,
+      Math.min(1.1, (r.width - 40) / (G.w + G.pad), (r.height - (P.guide.ask ? 150 : 84)) / G.h),
+    );
     V.x = Math.max(16 + (G.pad / 2) * V.k, (r.width - G.w * V.k) / 2);
-    V.y = Math.max(24, (r.height - G.h * V.k) / 2);
+    V.y = Math.max(58, (r.height - (P.guide.ask ? 70 : 0) - G.h * V.k) / 2);
     place();
   }
-  const path = pts => pts.map((a, i) => (i ? 'L' : 'M') + a.join(' ')).join('');
-  const words = { planned: 'Planned', building: 'Building', 'needs you': 'Needs you', built: 'Built' };
+  // Right-angled wires with rounded corners.
+  const path = pts => {
+    let d = 'M' + pts[0].join(' ');
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]],
+        l = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]) || 1,
+        r = Math.min(26, l(a, b) / 2, l(b, c) / 2),
+        to = u => [b[0] + ((u[0] - b[0]) * r) / l(u, b), b[1] + ((u[1] - b[1]) * r) / l(u, b)];
+      d += `L${to(a).join(' ')}Q${b.join(' ')} ${to(c).join(' ')}`;
+    }
+    return d + 'L' + pts.at(-1).join(' ');
+  };
+  const words = { planned: 'Planned', building: 'In progress', 'needs you': 'Needs you', built: 'Built' };
   const cond = w => `${w.field} ${w.op === 'has' ? 'has' : w.op} ${w.value}`;
   // What the last test did, per block and per wire.
   function trace() {
@@ -414,6 +425,7 @@
       box = $('#map').getBoundingClientRect();
     sheet();
     gate();
+    now();
     tests();
     if (!m.blocks.length) {
       $('#nodes').replaceChildren();
@@ -482,13 +494,19 @@
       }
       const d = path(l.p),
         e = l.p.at(-1),
-        n = sv('g', { class: 'wire' + c });
+        fresh =
+          draft() &&
+          (P.drawn ||
+            !P.map.links.some(
+              k => k.from === l.w.from && k.out === l.w.out && k.to === l.w.to && k.in === l.w.in,
+            )),
+        n = sv('g', { class: 'wire' + c + (fresh ? ' fresh' : '') });
       n.append(
         sv('path', { d, class: 'hit' }),
         sv('path', { d, class: 'ln' }),
-        sv('path', { d: 'M-8 -4L0 0L-8 4z', class: 'hd', transform: `translate(${e})` }),
+        sv('path', { d: 'M-14 -4.5L-7 0L-14 4.5', class: 'hd', transform: `translate(${e})` }),
       );
-      for (const j of l.joins) n.append(sv('circle', { cx: j[0], cy: j[1], r: 3, class: 'hd' }));
+      for (const j of l.joins) n.append(sv('circle', { cx: j[0], cy: j[1], r: 3, class: 'jn' }));
       const t = sv('title', {});
       t.textContent = `${B(l.w.from).name} gives ${B(l.w.to).name} ${B(l.w.from).gives.find(q => q.id === l.w.out)?.label}${l.w.when ? `, if ${cond(l.w.when)}` : ''}${s?.got ? `\nLast test: ${json(s.got, 300)}` : ''}`;
       n.append(t);
@@ -510,15 +528,32 @@
     moved ? place() : fit();
   }
   function card(b, s) {
-    const st = draft() ? 'planned' : b.state || 'built',
+    const add = isNew(b.id),
+      a = agent(b.id),
+      st = add ? 'planned' : b.state || 'built',
       live = P.touch?.[b.id],
-      line = s?.why
-        ? s.why
-        : s
-          ? json(s.gave && Object.keys(s.gave).length ? Object.values(s.gave)[0] : s.got, 60)
-          : st === 'building' && live
-            ? `Editing ${live}`
-            : b.what;
+      state = a.needs
+        ? 'Needs you'
+        : s?.why
+          ? 'Stopped'
+          : a.busy
+            ? 'Working'
+            : add
+              ? P.map.blocks.length && !P.drawn
+                ? 'New'
+                : ''
+              : st === 'built'
+                ? ''
+                : words[st],
+      line =
+        s?.why ||
+        (s
+          ? s.gave && Object.keys(s.gave).length
+            ? given(s.gave)
+            : plain(s.got)
+          : a.busy && live
+            ? live
+            : '');
     const pin = (q, out) =>
       el(
         'div.pin',
@@ -532,16 +567,28 @@
     return el(
       'div.card',
       {
-        class: `card ${st.replace(' ', '-')}${s?.why ? ' stopped' : ''}`,
+        class: `card ${st.replace(' ', '-')}${s?.why ? ' stopped' : ''}${a.busy ? ' busy' : ''}${a.needs ? ' needs-you' : ''}`,
         tabindex: 0,
         role: 'button',
-        'aria-label': `${b.name}, ${words[st]}`,
-        onclick: e => !e.target.closest('i') && openTab('block', b.id),
-        onkeydown: e => e.key === 'Enter' && openTab('block', b.id),
+        'aria-label': `${b.name}, ${state || words[st]}`,
+        title: b.what,
+        onclick: e => !e.target.closest('i,.talk') && openTab('block', b.id),
+        onkeydown: e => e.key === 'Enter' && e.target === e.currentTarget && openTab('block', b.id),
       },
-      el('header', {}, el('b', {}, b.name), !draft() && el('span', {}, s?.why ? 'Stopped' : words[st])),
+      el(
+        'header',
+        {},
+        el('b', {}, b.name),
+        state && el('span', {}, state),
+        !add &&
+          P.guide.found &&
+          el(
+            'button.talk',
+            { onclick: () => talk(b.id), title: `Open the terminal of ${b.name}’s own agent` },
+            'Talk',
+          ),
+      ),
       b.preview && picture(b),
-      el('p', { class: s ? 'data' : '', title: line }, line),
       el(
         'div.pins',
         {},
@@ -556,6 +603,7 @@
           b.gives.map(q => pin(q, 1)),
         ),
       ),
+      line && el('p', { title: line }, line),
     );
   }
   function center(id) {
@@ -665,79 +713,67 @@
     );
   }
 
-  // ---------------------------------------------------------------- the first three stages, written on the empty sheet
+  // ---------------------------------------------------------------- the piece of work in progress
+  // What you are about to build, said back to you.
   function sheet() {
     const n = $('#sheet'),
       g = P?.guide,
-      b = g?.brief;
-    n.hidden = !!map().blocks.length;
+      w = g?.work,
+      empty = !map().blocks.length;
+    n.hidden = !(empty || g?.ask === 'work');
+    n.classList.toggle('over', !empty);
     if (n.hidden) return;
     if (!P) return fill(n, el('p.hint', {}, 'Open a folder to start. An empty one is fine.'));
-    if (!b) return fill(n, el('p.hint', {}, 'Tell Claude what you want to build.'));
+    if (!w) return fill(n, el('p.hint', {}, 'Tell Claude what you want to build.'));
+    const list = (t, l) =>
+      l?.length > 0 &&
+      el(
+        'div',
+        {},
+        el('h2', {}, t),
+        el(
+          'ul',
+          {},
+          l.map(x => el('li', {}, x)),
+        ),
+      );
     fill(
       n,
       el(
         'article',
         {},
-        el('h1', {}, b.name),
-        el('p.lead', {}, b.problem),
-        el(
-          'div.cols',
-          {},
-          el(
-            'div',
-            {},
-            el('h2', {}, 'What it has to do'),
-            el(
-              'ul',
-              {},
-              b.parts.map(x => el('li', {}, x)),
-            ),
-          ),
-          b.leave_out?.length > 0 &&
-            el(
-              'div',
-              {},
-              el('h2', {}, 'Left out for now'),
-              el(
-                'ul',
-                {},
-                b.leave_out.map(x => el('li', {}, x)),
-              ),
-            ),
-        ),
-        b.similar?.length > 0 && [
-          el('h2', {}, 'Similar projects'),
-          el(
-            'table.sim',
-            {},
-            b.similar.map(s =>
-              el(
-                'tr',
-                {},
-                el('td', {}, el('a', { href: s.url, target: '_blank', rel: 'noopener' }, s.name)),
-                el('td', {}, s.borrow),
-              ),
-            ),
-          ),
-        ],
-        g.ask === 'problem'
+        el('h1', {}, w.title),
+        el('p.lead', {}, w.problem),
+        el('div.cols', {}, list('What it has to do', w.parts), list('Left out for now', w.leave_out)),
+        w.similar?.length > 0 && similar(w),
+        g.ask === 'work'
           ? el(
               'div.row',
               {},
-              el('button.main', { onclick: () => tried(() => p('agree', {})) }, 'That’s the problem'),
+              el('button.main', { onclick: () => tried(() => p('agree', {})) }, 'Yes, that’s it'),
               el('button', { onclick: () => prompt_('Not quite. ') }, 'Not quite'),
             )
           : el(
               'p.mu',
               {},
-              g.stage === 'similar'
-                ? 'Claude is looking for similar projects to learn from.'
-                : 'Claude is working out the layout.',
+              w.similar?.length
+                ? 'Claude is working out the layout.'
+                : 'Claude is looking for similar projects to learn from.',
             ),
       ),
     );
   }
+  const similar = w => [
+    el('h2', {}, 'Learned from'),
+    el(
+      'dl.sim',
+      {},
+      w.similar.map(s => [
+        el('dt', {}, el('a', { href: s.url, target: '_blank', rel: 'noopener' }, s.name)),
+        el('dd', {}, s.borrow),
+      ]),
+    ),
+  ];
   function gate() {
     const n = $('#gate');
     n.hidden = P?.guide.ask !== 'layout' && !P?.leftover;
@@ -752,21 +788,108 @@
         ),
         el('button.main', { onclick: () => shareMap(false) }, 'Remove it'),
       );
-    const d = draft();
+    const d = draft(),
+      { adds, removes } = P.guide,
+      first = P.drawn || !P.map.blocks.length,
+      count = n => `${n} ${n === 1 ? 'block' : 'blocks'}`;
     fill(
       n,
       el(
         'div.sp',
         {},
-        el('b', {}, 'Proposed layout. '),
-        `${d.blocks.length} blocks in ${d.groups.length} sections. Nothing is built until you approve it.`,
+        first
+          ? `${count(d.blocks.length)} in ${d.groups.length} sections. Nothing is built until you approve.`
+          : [
+              adds.length ? `Adds ${adds.map(i => B(i).name).join(', ')}. ` : 'Changes the wiring. ',
+              removes.length ? `Removes ${removes.join(', ')}.` : '',
+            ],
       ),
       el('button', { onclick: () => prompt_('Change the layout: ') }, 'Ask for changes'),
-      el('button.main', { onclick: () => tried(() => p('agree', {})) }, 'Approve and build'),
+      el('button.main', { onclick: () => tried(() => p('agree', {})) }, 'Approve'),
     );
   }
+  function now() {
+    const n = $('#now'),
+      w = P?.guide.work;
+    n.hidden = !w || !map().blocks.length || P.guide.ask === 'work';
+    if (n.hidden) return;
+    fill(
+      n,
+      el(
+        'button',
+        {
+          'aria-haspopup': 'true',
+          onclick: e =>
+            menu(e.currentTarget, [
+              ['What was agreed', () => go('changes')],
+              [
+                'Stop this work',
+                () => confirm(`Stop "${w.title}"? The files stay as they are.`) && tried(() => p('drop', {})),
+              ],
+            ]),
+        },
+        w.title,
+      ),
+    );
+  }
+  // Everything that was built or changed, newest first.
+  function changes(n) {
+    const g = P?.guide,
+      l = [g?.work, ...(g?.works || [])].filter(Boolean),
+      y = n.scrollTop,
+      day = t =>
+        new Date(t).toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        });
+    fill(
+      n,
+      l.length
+        ? l.map(w =>
+            el(
+              'article',
+              {},
+              el(
+                'div.when_',
+                {},
+                w.state !== 'done' ? 'In progress' : [w.dropped && 'Stopped, ', day(w.done)],
+              ),
+              el(
+                'div',
+                {},
+                el('h1', {}, w.title),
+                w.problem && el('p', {}, w.problem),
+                w.kind === 'direct' && el('p.mu', {}, 'You asked the block’s agent directly.'),
+                w.summary && el('p', {}, w.summary),
+                w.blocks.length > 0 &&
+                  el(
+                    'p.mu',
+                    {},
+                    'Changed ',
+                    w.blocks.map((b, i) => [
+                      i ? ', ' : '',
+                      B(b) ? el('button.link', { onclick: () => openTab('block', b) }, B(b).name) : b,
+                    ]),
+                    w.tests ? `. ${w.tests === 1 ? '1 test' : `${w.tests} tests`} passed.` : '',
+                  ),
+                w.similar?.length > 0 && el('details', {}, el('summary', {}, 'Learned from'), similar(w)[1]),
+              ),
+            ),
+          )
+        : el('p.hint', {}, 'Each piece of work you agree on with Claude is listed here.'),
+    );
+    n.scrollTop = y;
+  }
   // Puts words in Claude's prompt for you to finish.
-  const prompt_ = t => tried(() => p('term', { type: t })).then(() => T?.focus());
+  const prompt_ = (t, id = 'lead') =>
+    tried(async () => {
+      await session(id);
+      await p('term', { who: id, type: t });
+      terms[id].T.focus();
+    });
+  const talk = id => tried(() => session(id));
 
   // ---------------------------------------------------------------- tests
   function tests() {
@@ -778,7 +901,7 @@
     const t = l.find(x => x.id === test),
       r = P.guide.run?.test === test ? P.guide.run : null,
       need = P.guide.allow || [],
-      go = allow => tried(() => p('test', { id: test, allow }));
+      go = allow => ((logOn = true), tried(() => p('test', { id: test, allow })));
     const res = !r
       ? ''
       : !r.done
@@ -808,6 +931,7 @@
             { onclick: () => prompt_('Read the test log and find out why it failed. ') },
             'Ask Claude why',
           ),
+        r && el('button', { onclick: () => ((logOn = !logOn), tests()) }, logOn ? 'Hide log' : 'Show log'),
       ),
       need.length > 0 &&
         el(
@@ -821,71 +945,73 @@
           ),
           el('button.main', { onclick: () => go(true) }, 'Allow and run'),
         ),
-      el(
-        'div.tlog',
-        {},
+      r &&
+        logOn &&
         el(
-          'table',
+          'div.tlog',
           {},
           el(
-            'thead',
+            'table',
             {},
             el(
-              'tr',
+              'thead',
               {},
-              ['', 'Block', 'Got', 'Gave', 'Time'].map(h => el('th', {}, h)),
-            ),
-          ),
-          el(
-            'tbody',
-            {},
-            r
-              ? r.steps.map(s =>
-                  el(
-                    'tr',
-                    { class: s.why ? 'bad' : '', onclick: () => center(s.block) },
-                    el('td', {}, s.n),
-                    el('td', {}, el('b', {}, B(s.block)?.name), s.standin && el('small', {}, ' stand-in')),
-                    el('td', { title: json(s.got, 4000) }, s.start ? 'Test data goes in' : json(s.got)),
-                    el(
-                      'td',
-                      { title: json(s.gave, 4000) },
-                      s.why
-                        ? el('span', {}, s.why)
-                        : s.held
-                          ? `Held: ${cond(s.wire.when)} isn't true`
-                          : s.gave
-                            ? json(s.gave)
-                            : '',
-                    ),
-                    el('td', {}, s.ms != null ? `${s.ms} ms` : ''),
-                  ),
-                )
-              : el(
-                  'tr',
-                  {},
-                  el('td', {}),
-                  el('td', {}, el('b', {}, B(t.at.split('.')[0])?.name)),
-                  el('td', { colSpan: 3 }, `Starts with ${json(t.data)}`),
-                ),
-            (r?.done ? r.checks : t.expect).map(c =>
               el(
                 'tr',
-                { class: 'chk' + (r?.done && !c.ok ? ' bad' : '') },
-                el('td', {}, r?.done ? (c.ok ? '✓' : '✗') : ''),
-                el('td', {}, el('b', {}, B(c.at.split('.')[0])?.name)),
+                {},
+                ['', 'Block', 'Got', 'Gave', 'Time'].map(h => el('th', {}, h)),
+              ),
+            ),
+            el(
+              'tbody',
+              {},
+              r
+                ? r.steps.map(s =>
+                    el(
+                      'tr',
+                      { class: s.why ? 'bad' : '', onclick: () => center(s.block) },
+                      el('td', {}, s.n),
+                      el('td', {}, el('b', {}, B(s.block)?.name), s.standin && el('small', {}, ' stand-in')),
+                      el('td', { title: json(s.got, 4000) }, s.start ? 'Test data goes in' : plain(s.got)),
+                      el(
+                        'td',
+                        { title: json(s.gave, 4000) },
+                        s.why
+                          ? el('span', {}, s.why)
+                          : s.held
+                            ? `Held: ${cond(s.wire.when)} isn't true`
+                            : s.gave
+                              ? given(s.gave)
+                              : '',
+                      ),
+                      el('td', {}, s.ms != null ? `${s.ms} ms` : ''),
+                    ),
+                  )
+                : el(
+                    'tr',
+                    {},
+                    el('td', {}),
+                    el('td', {}, el('b', {}, B(t.at.split('.')[0])?.name)),
+                    el('td', { colSpan: 3 }, `Starts with ${plain(t.data)}`),
+                  ),
+              (r?.done ? r.checks : t.expect).map(c =>
                 el(
-                  'td',
-                  { colSpan: 3 },
-                  `Should have ${json(c.has)}${r?.done && !c.ok ? (c.seen ? `, but had ${json(c.seen)}` : ', but nothing got there') : ''}`,
+                  'tr',
+                  { class: 'chk' + (r?.done && !c.ok ? ' bad' : '') },
+                  el('td', {}, r?.done ? (c.ok ? '✓' : '✗') : ''),
+                  el('td', {}, el('b', {}, B(c.at.split('.')[0])?.name)),
+                  el(
+                    'td',
+                    { colSpan: 3 },
+                    `Should have ${plain(c.has)}${r?.done && !c.ok ? (c.seen ? `, but had ${plain(c.seen)}` : ', but nothing got there') : ''}`,
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
     );
-    if (r && !r.done) $('.tlog', n).scrollTop = 1e6;
+    if (r && !r.done && logOn) $('.tlog', n).scrollTop = 1e6;
   }
 
   // ---------------------------------------------------------------- one block
@@ -936,11 +1062,16 @@
         {},
         el('h1', {}, b.name),
         el('p', {}, b.what),
-        el('p.mu', {}, words[b.state || 'built'], P.touch?.[id] ? `, last edited ${P.touch[id]}` : ''),
+        el(
+          'p.mu',
+          {},
+          isNew(id) ? 'Proposed' : agent(id).busy ? 'Its agent is working' : words[b.state || 'built'],
+          P.touch?.[id] ? `, last edited ${P.touch[id]}` : '',
+        ),
         el(
           'div.row',
           {},
-          el('button', { onclick: () => prompt_(`About the ${b.name} block: `) }, 'Tell Claude'),
+          !isNew(id) && P.guide.found && el('button.main', { onclick: () => talk(id) }, 'Talk to its agent'),
           b.preview &&
             el(
               'button',
@@ -1149,45 +1280,57 @@
   }
 
   // ---------------------------------------------------------------- the terminal
-  let T,
-    F,
+  // One for the lead, and one for each block whose agent you open or the lead starts.
+  let terms = {},
+    who = 'lead',
     chain = Promise.resolve();
-  const typed = d => (chain = chain.then(() => p('term', { d })).catch(() => {})); // in order, one after another
-  function terminal() {
-    if (T) return;
-    T = new XT.Terminal({
-      fontFamily: '"IBM Plex Mono", Consolas, monospace',
-      fontSize: keep.get('font', 13),
-      lineHeight: 1.25,
-      scrollback: 8000,
-      cursorBlink: !calm.matches,
-      allowProposedApi: true,
-      theme: {
-        background: '#161616',
-        foreground: '#e4e4e4',
-        cursor: '#e4e4e4',
-        selectionBackground: '#4a4a4a',
-        black: '#262626',
-        brightBlack: '#7d7d7d',
-        red: '#ff7a70',
-        green: '#6cc070',
-        yellow: '#dcb35c',
-        blue: '#7fa8e8',
-        magenta: '#c795d6',
-        cyan: '#6bbcc4',
-        white: '#d0d0d0',
-        brightWhite: '#ffffff',
-      },
-    });
-    F = new XT.FitAddon();
+  const size = id => {
+    const t = terms[id];
+    if (!t || !t.box.clientWidth) return;
+    t.F.fit();
+    const s = t.T.cols + 'x' + t.T.rows;
+    if (P && t.was !== s) p('term', { who: id, size: [t.T.cols, t.T.rows] }).catch(() => {});
+    t.was = s;
+  };
+  function terminal(id) {
+    if (terms[id]) return terms[id];
+    const T = new XT.Terminal({
+        fontFamily: '"IBM Plex Mono", Consolas, monospace',
+        fontSize: keep.get('font', 13),
+        lineHeight: 1.25,
+        scrollback: 8000,
+        cursorBlink: !calm.matches,
+        allowProposedApi: true,
+        theme: {
+          background: '#161616',
+          foreground: '#e4e4e4',
+          cursor: '#e4e4e4',
+          selectionBackground: '#4a4a4a',
+          black: '#262626',
+          brightBlack: '#7d7d7d',
+          red: '#ff7a70',
+          green: '#6cc070',
+          yellow: '#dcb35c',
+          blue: '#7fa8e8',
+          magenta: '#c795d6',
+          cyan: '#6bbcc4',
+          white: '#d0d0d0',
+          brightWhite: '#ffffff',
+        },
+      }),
+      F = new XT.FitAddon(),
+      box = el('div.term', { 'data-who': id });
     T.loadAddon(F);
     T.loadAddon(
       new XT.WebLinksAddon((_e, u) =>
         /^http:\/\/(localhost|127\.0\.0\.1)/.test(u) ? openPage(u) : window.open(u, '_blank', 'noopener'),
       ),
     );
-    T.open($('#term'));
-    T.onData(typed);
+    for (const n of $('#terms').children) n.hidden = true;
+    $('#terms').append(box);
+    T.open(box);
+    // In order, one after another.
+    T.onData(d => (chain = chain.then(() => p('term', { who: id, d })).catch(() => {})));
     T.attachCustomKeyEventHandler(e => {
       // Ctrl+C copies when something is selected, and still interrupts when nothing is.
       if (e.type === 'keydown' && e.ctrlKey && e.key.toLowerCase() === 'c' && T.hasSelection()) {
@@ -1197,51 +1340,98 @@
       }
       return !(e.ctrlKey && e.key.toLowerCase() === 'v'); // let the page paste
     });
-    let t, was;
-    new ResizeObserver(() => {
-      clearTimeout(t);
-      t = setTimeout(() => {
-        if (!$('#term').clientWidth) return;
-        F.fit();
-        if (P && was !== T.cols + 'x' + T.rows) p('term', { size: [T.cols, T.rows] }).catch(() => {});
-        was = T.cols + 'x' + T.rows;
-      }, 60);
-    }).observe($('#term'));
-  }
-  async function startLead(fresh) {
-    terminal();
     F.fit();
-    if (!fresh) {
-      const s = await p('term');
-      if (s.on) {
-        T.reset();
-        T.write(s.d);
-        return p('term', { size: [T.cols, T.rows] });
-      }
-    }
-    T.reset();
-    await tried(() => p('term', { start: true, cols: T.cols, rows: T.rows, fresh }));
-    T.focus();
+    return (terms[id] = { T, F, box });
   }
+  let st;
+  new ResizeObserver(() => {
+    clearTimeout(st);
+    st = setTimeout(() => size(who), 60);
+  }).observe($('#terms'));
+  // Shows a session, and starts it if it isn't running.
+  async function session(id, fresh) {
+    who = id;
+    const had = terms[id],
+      t = terminal(id);
+    for (const n of $('#terms').children) n.hidden = n !== t.box;
+    lead();
+    size(id);
+    const s = fresh ? {} : await p(`term?who=${encodeURIComponent(id)}`);
+    if (!had || fresh || !s.on) t.T.reset();
+    if (s.on && !had) t.T.write(s.d);
+    await p('term', {
+      who: id,
+      watch: true,
+      ...(s.on ? { size: [t.T.cols, t.T.rows] } : { start: true, cols: t.T.cols, rows: t.T.rows, fresh }),
+    });
+    if (who === id) t.T.focus();
+  }
+  const closeTerm = id => {
+    if (agent(id).busy && !confirm(`${B(id)?.name || id} is still working. Stop its agent?`)) return;
+    terms[id]?.T.dispose();
+    terms[id]?.box.remove();
+    delete terms[id];
+    P.guide.agents[id].on = false;
+    p('term', { who: id, stop: true }).catch(() => {});
+    if (who === id) talk('lead');
+    else lead();
+  };
   function lead() {
-    const g = P?.guide;
-    $('#ltitle').textContent = g?.on ? 'Claude Code' : 'Terminal';
-    $('#lstate').textContent = g?.on ? (g.busy ? 'Working' : g.ask ? 'Waiting for you' : '') : '';
+    const g = P?.guide,
+      a = agent(who),
+      ids = P
+        ? [
+            'lead',
+            ...Object.keys(g.agents).filter(i => i !== 'lead' && (g.agents[i].on || i === who || terms[i])),
+          ]
+        : [];
+    fill(
+      $('#who'),
+      ids.length
+        ? ids.map(i =>
+            el(
+              'div.st',
+              { class: 'st' + (i === who ? ' on' : ''), role: 'presentation' },
+              el(
+                'button',
+                {
+                  role: 'tab',
+                  'aria-selected': i === who,
+                  class: agent(i).needs ? 'needs' : agent(i).busy ? 'busy' : '',
+                  title: agent(i).needs || (agent(i).busy ? 'Working' : ''),
+                  onclick: () => talk(i),
+                },
+                i === 'lead' ? 'Lead' : B(i)?.name || i,
+              ),
+              i !== 'lead' &&
+                i === who &&
+                el('button.shut', { 'aria-label': 'Close this session', onclick: () => closeTerm(i) }, '×'),
+            ),
+          )
+        : el('div.st.on', {}, el('button', {}, 'Terminal')),
+    );
+    $('#lstate').textContent = !a.on
+      ? ''
+      : a.needs
+        ? 'Needs you'
+        : a.busy
+          ? 'Working'
+          : who === 'lead' && g.ask
+            ? 'Waiting for you'
+            : '';
     $('#again').hidden = !P || !g.found;
-    $('#again').textContent = g?.on ? 'New session' : 'Start Claude Code';
+    $('#again').textContent = a.on ? 'New session' : 'Start';
     const n = $('#nolead');
     n.hidden = !!P && g.found;
     if (n.hidden) return;
     fill(
       n,
-      ...(P
-        ? [
-            el(
-              'p',
-              {},
-              'Claude Code isn’t installed on this computer, or Blockplan can’t find it. Install it, sign in, then restart Blockplan.',
-            ),
-          ]
+      P
+        ? el(
+            'p',
+            {},
+            'Claude Code isn’t installed on this computer, or Blockplan can’t find it. Install it, sign in, then restart Blockplan.',
+          )
         : [
             el('p', {}, 'Claude Code runs here, in your project’s folder.'),
             el('button.main', { onclick: pickFolder }, 'Open a folder'),
@@ -1253,7 +1443,7 @@
                   el('button.link', { onclick: () => openProject(r.root), title: r.root }, r.name),
                 ),
               ),
-          ].filter(Boolean)),
+          ],
     );
   }
 
@@ -1290,8 +1480,12 @@
       test = null;
       page = { url: '', name: '', w: 0 };
       $('#pages').replaceChildren();
+      for (const id in terms) terms[id].T.dispose();
+      terms = {};
+      $('#terms').replaceChildren();
+      who = 'lead';
       all();
-      if (P.guide.found) await startLead();
+      if (P.guide.found) await session('lead');
       recents = (await api('state')).recents;
     });
   }
@@ -1308,6 +1502,7 @@
   function heard(e) {
     if (!P || e.pid !== P.id) return;
     if (e.type === 'term') {
+      const T = terms[e.who]?.T;
       T?.write(e.d);
       if (e.end !== undefined) T?.write(`\x1b[90mClaude Code closed.\x1b[0m\r\n`);
       return;
@@ -1349,11 +1544,11 @@
       keep.set('dock', d);
       if (tab === 'map') draw();
     },
-    font = d => {
-      T.options.fontSize = Math.max(10, Math.min(22, d));
-      keep.set('font', T.options.fontSize);
-      F.fit();
-      p('term', { size: [T.cols, T.rows] }).catch(() => {});
+    font = by => {
+      const d = Math.max(10, Math.min(22, keep.get('font', 13) + by));
+      keep.set('font', d);
+      for (const id in terms) terms[id].T.options.fontSize = d;
+      size(who);
     };
   $('#proj').onclick = e =>
     menu(e.currentTarget, [
@@ -1375,8 +1570,12 @@
       ['On the right', () => dock('right'), d === 'right'],
       ['At the bottom', () => dock('bottom'), d === 'bottom'],
       ['Whole window', () => dock('full'), d === 'full'],
-      T && ['Bigger text', () => font(T.options.fontSize + 1)],
-      T && ['Smaller text', () => font(T.options.fontSize - 1)],
+      ['Bigger text', () => font(1)],
+      ['Smaller text', () => font(-1)],
+      P && ['Agents working at once'],
+      ...(P
+        ? [1, 2, 3, 5, 8].map(n => [String(n), () => tried(() => p('max', { n })), P.guide.max === n])
+        : []),
       ['Colors'],
       ['Light', () => theme('light'), t === 'light'],
       ['Dark', () => theme('dark'), t === 'dark'],
@@ -1384,13 +1583,14 @@
   };
   $('#again').onclick = () => {
     if (
-      P.guide.on &&
-      !confirm(
-        'Start a new session? Claude forgets this conversation, but keeps the map and the stage you are in.',
-      )
+      agent(who).on &&
+      !confirm('Start a new session? Claude forgets this conversation, but keeps the map and your files.')
     )
       return;
-    startLead(true);
+    tried(async () => {
+      if (agent(who).on) await p('term', { who, stop: true });
+      await session(who, true);
+    });
   };
   $('#grip').onpointerdown = e => {
     e.preventDefault();

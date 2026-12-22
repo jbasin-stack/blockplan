@@ -7,7 +7,10 @@ const fs = require('fs'),
 const arg = n => process.argv[process.argv.indexOf(n) + 1];
 const cfg = JSON.parse(fs.readFileSync(arg('--mcp-config'), 'utf8')).mcpServers.blockplan,
   hooks = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8')).hooks,
-  slow = +process.env.FAKE_SLOW || 0;
+  slow = +process.env.FAKE_SLOW || 0,
+  clean = !!process.env.FAKE_CLEAN,
+  who = decodeURIComponent(cfg.url.split('/').at(-2)),
+  first = process.argv[2].startsWith('--') ? '' : process.argv[2];
 const wait = ms => new Promise(r => setTimeout(r, ms * slow)),
   post = (url, headers, body) =>
     fetch(url, {
@@ -28,14 +31,14 @@ async function tool(name, args = {}) {
   const r = (await mcp('tools/call', { name, arguments: args })).result,
     t = r.content.map(x => x.text || `[${x.type}]`).join('\n');
   console.log(
-    `${c(r.isError ? 31 : 32, '●')} blockplan ${c(1, name)}${args.id ? ` ${args.id}${args.state ? `, ${args.state}` : ''}` : ''}`,
+    `${c(r.isError ? 31 : 32, '●')} blockplan ${c(1, name)}${args.id || args.block ? ` ${args.id || args.block}${args.state ? `, ${args.state}` : ''}` : ''}`,
   );
   if (r.isError) console.log(c(31, wrap(t, '  ')));
   await wait(250);
   if (process.env.FAKE_LOG)
     fs.appendFileSync(
       process.env.FAKE_LOG,
-      JSON.stringify({ name, args, error: !!r.isError, text: t.slice(0, 3000) }) + '\n',
+      JSON.stringify({ who, name, args, error: !!r.isError, text: t.slice(0, 3000) }) + '\n',
     );
   return { ok: !r.isError, t };
 }
@@ -51,8 +54,13 @@ async function write(file, text) {
     if (process.env.FAKE_LOG)
       fs.appendFileSync(
         process.env.FAKE_LOG,
-        JSON.stringify({ name: 'Write', args: { file }, error: true, text: d.permissionDecisionReason }) +
-          '\n',
+        JSON.stringify({
+          who,
+          name: 'Write',
+          args: { file },
+          error: true,
+          text: d.permissionDecisionReason,
+        }) + '\n',
       );
     return false;
   }
@@ -150,7 +158,7 @@ const LAYOUT = {
 const io = body =>
   `const m = JSON.parse(require('fs').readFileSync(0, 'utf8'));\nconst d = m.data;\n${body}\n`;
 const svg = (w, h, body) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" font-family="IBM Plex Sans,Arial" font-size="13">${body}</svg>\n`;
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" font-family="system-ui,Arial" font-size="13">${body}</svg>\n`;
 const line = (f, w, h) =>
   Array.from({ length: 60 }, (_, i) => `${i ? 'L' : 'M'}${20 + (i * (w - 40)) / 59} ${f(i).toFixed(1)}`).join(
     '',
@@ -216,15 +224,44 @@ const RUNS = {
     phone: 'blocks/phone/index.html',
   };
 
-const steps = {
-  async start() {
-    await talk('Two questions first. What should it warn you about, and where do you want to see it?');
-    await write('index.html', 'too early'); // refused: nothing is approved yet
+const TESTS = [
+  {
+    name: 'A cold evening',
+    at: 'sensor.reading',
+    data: { celsius: 2.44, humidity: 81, time: '22:00' },
+    expect: [
+      { at: 'phone.alert', has: { level: 'frost' } },
+      { at: 'page.trend', has: { celsius: 2.4 } },
+    ],
   },
-  async problem() {
-    await tool('propose_layout', LAYOUT); // refused: the problem isn't confirmed
-    await tool('state_problem', {
-      name: 'Weather station',
+  {
+    name: 'A broken reading',
+    at: 'cleanup.raw',
+    data: { celsius: 900, humidity: 40 },
+    expect: [{ at: 'cleanup.raw', has: { celsius: 900 } }],
+  },
+];
+const RAIN = {
+  id: 'rain',
+  name: 'Rain gauge',
+  section: 'measure',
+  kind: 'image',
+  what: 'Counts bucket tips and turns them into millimetres.',
+  gets: [pin('tips', 'data', ['tips'])],
+  gives: [pin('rainfall', 'data')],
+  files: ['blocks/rain/'],
+};
+const send = (block, task, model) => tool('send_agent', { block, task, ...(model ? { model } : {}) });
+const steps = [
+  async () => {
+    await talk('Two questions first. What should it warn you about, and where do you want to see it?');
+    if (!clean) await write('index.html', 'too early'); // refused: nothing is approved yet
+  },
+  async () => {
+    if (!clean) await tool('propose_layout', LAYOUT); // refused: nothing is agreed yet
+    await tool('start_work', {
+      title: 'Weather station',
+      kind: 'new',
       problem:
         'You have plants on a balcony and lose some of them to surprise frost. You want one small sensor outside, a page that shows the last readings, and a message on your phone before it freezes.',
       parts: [
@@ -237,8 +274,8 @@ const steps = {
     });
     await talk('That is how I understand it. Is it right?');
   },
-  async similar() {
-    await tool('propose_layout', LAYOUT); // refused: no similar projects yet
+  async () => {
+    if (!clean) await tool('propose_layout', LAYOUT); // refused: no similar projects yet
     await tool('save_similar', {
       projects: [
         {
@@ -254,85 +291,191 @@ const steps = {
         },
       ],
     });
-    await tool('propose_layout', {
-      ...LAYOUT,
-      wires: [...LAYOUT.wires.slice(0, 4), { from: 'alerts.alert', to: 'page.trend' }],
-    }); // refused: types don't match
+    if (!clean)
+      await tool('propose_layout', {
+        ...LAYOUT,
+        wires: [...LAYOUT.wires.slice(0, 4), { from: 'alerts.alert', to: 'page.trend' }],
+      }); // refused: types don't match
     await tool('propose_layout', LAYOUT);
     await talk(
       'Six blocks in three sections. Measuring, deciding and showing stay apart, as in both projects, so you can change the sensor without touching the alert. Approve it, or tell me what to change.',
     );
   },
-  async build() {
-    await write('notes.txt', 'nobody owns this'); // refused: belongs to no block
-    for (const b of LAYOUT.blocks) {
-      await tool('update_block', { id: b.id, state: 'building' });
-      if (b.id === 'sensor') await tool('update_block', { id: 'sensor', state: 'built' }); // refused: no way to run, no picture
-      for (const f of Object.keys(FILES).filter(
-        f => f.startsWith(`blocks/${b.id}/`) || (b.id === 'history' && f.startsWith('data/')),
-      ))
-        await write(f, FILES[f]);
-      await tool('update_block', {
-        id: b.id,
-        state: 'built',
-        note: 'First version',
-        preview: LOOK[b.id],
-        ...(RUNS[b.id] ? { run: { cmd: 'node blocks/' + RUNS[b.id] } } : {}),
-      });
-    }
+  async () => {
+    if (!clean) await write('notes.txt', 'nobody owns this'); // refused: belongs to no block
+    await send(
+      'sensor',
+      'Read the DHT22 and give one reading. Use a stand-in until the board is connected.',
+      'sonnet',
+    );
+    await send('cleanup', 'Drop impossible values and round to one decimal.', 'sonnet');
+    await send(
+      'history',
+      'Keep every reading in data/history.csv and give the change since the last one.',
+      'sonnet',
+    );
+    if (!clean) await send('alerts', 'too many at once'); // refused: three are working
+    await tool('wait_for_agents');
+    await send('alerts', 'Warn when it is under 4 °C and falling by more than 2.', 'opus');
+    await send('page', 'Show the current temperature and a line of the last readings.', 'sonnet');
+    await send('phone', 'Show the message as it looks on a phone.', 'haiku');
+    await tool('wait_for_agents');
     await tool('show_page', { page: 'blocks/page/index.html' });
     await tool('look', { page: 'blocks/page/index.html' });
-    await tool('set_tests', {
-      tests: [
+    await tool('set_tests', { tests: TESTS });
+    if (!clean) await tool('finish_work', { summary: 'too early' }); // refused: no test has passed
+    await talk('All six blocks work alone. Two tests are under the map. Run them when you like.');
+  },
+  async () => {
+    await tool('read_test_log');
+    await talk(
+      'Frost alert needs "change", but History calls that number "drop". I am asking its agent to rename it.',
+    );
+    await send('history', 'Rename "drop" to "change". Frost alert expects that name.');
+    await tool('wait_for_agents');
+    await talk('Fixed. Run the test again.');
+  },
+  async () => {
+    const r = await tool('finish_work', {
+      summary: 'One sensor, frost warnings on your phone and a page with the readings.',
+    });
+    await talk(r.ok ? 'The first version is done. What would you like next?' : 'Not finished yet.');
+  },
+  async () => {
+    await tool('start_work', {
+      title: 'Add a rain gauge',
+      kind: 'change',
+      problem:
+        'You want to know how much rain fell overnight, so you can skip watering. The number belongs on the page you already have.',
+      parts: ['Count the rain in millimetres', 'Show the total since midnight on the dashboard'],
+      leave_out: ['Watering the plants automatically'],
+    });
+    await talk('Is that what you want?');
+  },
+  async () => {
+    const change = { add_blocks: [RAIN], add_wires: [{ from: 'rain.rainfall', to: 'page.rainfall' }] };
+    if (!clean) await tool('propose_change', change); // refused: look at a similar project first
+    await tool('save_similar', {
+      projects: [
         {
-          name: 'A cold evening',
-          at: 'sensor.reading',
-          data: { celsius: 2.44, humidity: 81, time: '22:00' },
-          expect: [
-            { at: 'phone.alert', has: { level: 'frost' } },
-            { at: 'page.trend', has: { celsius: 2.4 } },
-          ],
-        },
-        {
-          name: 'A broken reading',
-          at: 'cleanup.raw',
-          data: { celsius: 900, humidity: 40 },
-          expect: [{ at: 'cleanup.raw', has: { celsius: 900 } }],
+          name: 'WeeWX',
+          url: 'https://github.com/weewx/weewx/wiki',
+          borrow: 'Rain is stored as the amount since the last reading, so a restart never counts it twice.',
         },
       ],
     });
-    await talk('All six blocks work alone. Two tests are under the map. Run them when you like.');
+    await tool('propose_change', change);
+    await talk('One new block next to the sensor, wired to the dashboard. Nothing else changes. Approve it?');
   },
-  async why() {
-    await tool('read_test_log');
-    await talk(
-      'Frost alert stopped. It needs "change", but History calls that number "drop". I am renaming it in History, because "change" also covers warming up.',
-    );
-    await write('blocks/history/history.js', FILES['blocks/history/history.js'].replace(/drop/g, 'change'));
-    await tool('update_block', {
-      id: 'history',
-      state: 'built',
-      note: 'Renamed "drop" to "change", which Frost alert expects',
+  async () => {
+    await send('rain', 'Turn bucket tips into millimetres, 0.2794 each.', 'sonnet');
+    await send('page', 'Show the rain since midnight next to the temperature.');
+    await tool('wait_for_agents');
+    await tool('set_tests', {
+      tests: [
+        ...TESTS,
+        {
+          name: 'A wet night',
+          at: 'rain.tips',
+          data: { tips: 18 },
+          expect: [{ at: 'page.rainfall', has: { mm: 5 } }],
+        },
+      ],
     });
-    await talk('Fixed. Run the test again.');
+    await talk('The rain gauge is on the page. There is a new test, A wet night.');
   },
-};
-const order = ['start', 'problem', 'similar', 'build', 'why'];
+];
+// What a block's own agent does with a message.
+async function builder(said) {
+  const has = f => fs.existsSync(f),
+    page = 'blocks/page/index.html';
+  if (/rename/i.test(said)) {
+    const f = 'blocks/history/history.js';
+    await write(f, fs.readFileSync(f, 'utf8').replace(/drop/g, 'change'));
+    await tool('update_block', { state: 'built', note: 'Renamed "drop" to "change"' });
+    return tool('report', { summary: 'History now gives "change".' });
+  }
+  if (/bigger/i.test(said)) {
+    await write(page, fs.readFileSync(page, 'utf8').replace('font-size:120px', 'font-size:190px'));
+    await tool('update_block', { state: 'built', note: 'Bigger temperature' });
+    return talk('The temperature is much larger now. The line below it kept its size.');
+  }
+  if (who === 'page' && has(page)) {
+    await write(
+      page,
+      fs
+        .readFileSync(page, 'utf8')
+        .replace('<svg id', '<p id="rain">5.0 mm of rain since midnight</p><svg id'),
+    );
+    await tool('update_block', { state: 'built', note: 'Shows the rain since midnight' });
+    return tool('report', { summary: 'The page shows the rain.' });
+  }
+  if (who === 'rain') {
+    await write(
+      'blocks/rain/rain.js',
+      io(`console.log(JSON.stringify({ rainfall: { mm: Math.round(d.tips * 2.794) / 10 } }));`),
+    );
+    await write(
+      'blocks/rain/rain.svg',
+      svg(
+        216,
+        122,
+        `<path d="M72 18h72l-26 34v14h-20V52z" fill="none" stroke="#161616" stroke-width="1.5"/><path d="M80 96l28-14 28 14z" fill="none" stroke="#161616" stroke-width="1.5"/><path d="M108 82v26" stroke="#161616" stroke-width="1.5"/>`,
+      ),
+    );
+    await tool('update_block', {
+      state: 'built',
+      note: 'First version',
+      preview: 'blocks/rain/rain.svg',
+      run: { cmd: 'node blocks/rain/rain.js' },
+    });
+    return tool('report', { summary: 'Rain gauge gives millimetres.' });
+  }
+  if (who === 'sensor' && !clean) {
+    if (!clean) await write('blocks/page/index.html', 'not mine'); // refused: another block's file
+    if (!clean) await tool('update_block', { state: 'built' }); // refused: no way to run, no picture
+    if (!clean) await tool('send_agent', { block: 'page', task: 'no' }); // refused: only the lead can
+  }
+  for (const f of Object.keys(FILES).filter(
+    f => f.startsWith(`blocks/${who}/`) || (who === 'history' && f.startsWith('data/')),
+  ))
+    await write(f, FILES[f]);
+  await wait(1200);
+  await tool('update_block', {
+    state: 'built',
+    note: 'First version',
+    preview: LOOK[who],
+    ...(RUNS[who] ? { run: { cmd: 'node blocks/' + RUNS[who] } } : {}),
+  });
+  await tool('report', { summary: 'It works alone.' });
+}
 
 (async () => {
   await mcp('initialize', { protocolVersion: '2025-06-18' });
   const { tools } = (await mcp('tools/list')).result;
   console.log(c(1, 'Stand-in for Claude Code') + c(90, `  ${tools.length} Blockplan tools`));
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '\n> ' });
-  rl.prompt();
-  for await (const l of rl) {
-    if (!l.trim()) continue;
-    await hook('UserPromptSubmit', { prompt: l });
-    if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ prompt: l }) + '\n');
-    const s = order[turn++];
-    if (s) await steps[s]();
+  const answer = async l => {
+    const h = await hook('UserPromptSubmit', { prompt: l });
+    if (process.env.FAKE_LOG)
+      fs.appendFileSync(
+        process.env.FAKE_LOG,
+        JSON.stringify({ who, prompt: l, told: h.hookSpecificOutput?.additionalContext }) + '\n',
+      );
+    if (who !== 'lead') await builder(l);
+    else if (steps[turn]) await steps[turn++]();
     else console.log('That is everything I can do.');
     await hook('Stop', {});
+  };
+  rl.prompt();
+  if (first) {
+    console.log(first);
+    await answer(first);
+    rl.prompt();
+  }
+  for await (const l of rl) {
+    if (!l.trim()) continue;
+    await answer(l);
     rl.prompt();
   }
 })().catch(e => {

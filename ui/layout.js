@@ -3,19 +3,18 @@
 // drawn. A wire going back becomes a name tag at both ends, as on a circuit schematic. A new wire therefore
 // never moves the blocks around.
 const Layout = (() => {
-  const W = 216,
-    PIN = 22,
-    PICTURE = 122,
-    HEAD = 32,
-    LINE = 18;
-  const head = b => HEAD + (b.preview ? PICTURE : 0) + LINE + 6,
-    height = b => head(b) + Math.max(b.gets.length, b.gives.length, 1) * PIN + 8;
+  const W = 220,
+    PIN = 24,
+    PICTURE = 124,
+    HEAD = 42;
+  const head = b => HEAD + (b.preview ? PICTURE : 0),
+    height = b => head(b) + Math.max(b.gets.length, b.gives.length, 1) * PIN + 10;
   const BASE = {
     'elk.algorithm': 'layered',
     'elk.direction': 'RIGHT',
     'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
     'elk.edgeRouting': 'ORTHOGONAL',
-    'elk.spacing.nodeNode': '30',
+    'elk.spacing.nodeNode': '44',
     'elk.spacing.edgeNode': '22',
     'elk.spacing.edgeEdge': '14',
     'elk.layered.spacing.edgeEdgeBetweenLayers': '14',
@@ -64,7 +63,8 @@ const Layout = (() => {
         children: secs.map(s => ({
           id: 's:' + s.id,
           layoutOptions: {
-            'elk.padding': '[top=40,left=22,bottom=22,right=22]',
+            'elk.padding': '[top=48,left=24,bottom=34,right=24]',
+            'elk.spacing.nodeNode': '40',
             'elk.layered.spacing.nodeNodeBetweenLayers': inSec(s.id).some(b => tagged.has(b.id))
               ? '150'
               : '70',
@@ -157,7 +157,7 @@ const Layout = (() => {
       // Wires between the rows run down the right side and back along the gap. Ones that would have to pass
       // a block to get in become tags.
       const right = Math.max(...order.filter(s => up.has(s)).map(s => at['s:' + s].x + at['s:' + s].w)),
-        near = cross.filter(w => at[w.to].x < 44 + 22 + 4),
+        near = cross.filter(w => at[w.to].x < 44 + 24 + 4),
         from = [...new Set(near.map(w => w.from + '.' + w.out))].sort((a, b) => {
           const y = k => pin(...k.split('.'), 0)[1];
           return y(a) - y(b);

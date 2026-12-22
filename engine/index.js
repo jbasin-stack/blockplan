@@ -137,16 +137,17 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
       if (s[0] === 'lead') {
         // Claude Code, from the terminal this project started. Its key works for this project only.
         const p = eng.projects.get(s[1]);
-        if (!p?.pty || !same(q.headers.authorization, `Bearer ${p.leadKey}`))
-          return send(403, { error: 'No.' });
+        const who = s[2],
+          key = p && Object.hasOwn(p.sess, who) && p.sess[who].key;
+        if (!key || !same(q.headers.authorization, `Bearer ${key}`)) return send(403, { error: 'No.' });
         if (q.method !== 'POST') return send(405, { error: 'POST only.' });
         let t = '';
         for await (const c of q) {
           t += c;
           if (t.length > 12e6) throw fail('Too big.', 413);
         }
-        if (s[2] === 'hook') return send(200, await p.hook(JSON.parse(t)));
-        const a = await p.mcp(JSON.parse(t));
+        if (s[3] === 'hook') return send(200, await p.hook(JSON.parse(t), who));
+        const a = await p.mcp(JSON.parse(t), who);
         if (a) return send(200, a);
         r.writeHead(202);
         return r.end();
@@ -227,16 +228,32 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         await p.setMap(body.map);
         return send(200, {});
       }
-      if (what === 'term' && post) {
-        if (body.start) await p.startLead(body);
+      if (what === 'term') {
+        const who = String(body.who || u.searchParams.get('who') || 'lead'),
+          t = Object.hasOwn(p.sess, who) ? p.sess[who] : null;
+        if (!post) return send(200, { d: t?.screen || '', on: !!t });
+        if (body.start) await p.startSession(who, body);
+        else if (body.stop) p.stopSession(who);
         else if (body.size)
-          p.pty?.resize(Math.max(20, +body.size[0] || 80), Math.max(5, +body.size[1] || 24));
-        else if (body.type) p.type(body.type, body.enter);
-        else p.pty?.write(String(body.d || ''));
+          t?.pty?.resize(Math.max(20, +body.size[0] || 80), Math.max(5, +body.size[1] || 24));
+        else if (body.type) p.type(body.type, body.enter, who);
+        else t?.pty?.write(String(body.d || ''));
+        if (body.watch) p.watching = who;
         return send(200, {});
       }
-      if (what === 'term') return send(200, { d: p.screen || '', on: !!p.pty });
-      if (what === 'agree' && post) return send(200, await p.agree(true));
+      if (what === 'drop' && post) {
+        p.dropWork();
+        return send(200, {});
+      }
+      if (what === 'max' && post) {
+        p.saved.maxAgents = +body.n;
+        p.tellGuide();
+        return send(200, {});
+      }
+      if (what === 'agree' && post) {
+        await p.agree(true);
+        return send(200, {});
+      }
       if (what === 'test' && post) return send(200, await p.test(body.id, true, body.allow));
       if (what === 'share' && post) {
         await p.shareMap(!!body.on);
@@ -288,7 +305,7 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         folder: id => eng.projects.get(id)?.root,
         busy: () =>
           [...eng.projects.values()].reduce(
-            (n, p) => n + Object.keys(p.procs).length + (p.busyLead ? 1 : 0),
+            (n, p) => n + Object.keys(p.procs).length + Object.values(p.sess).filter(x => x.busy).length,
             0,
           ),
         close: () => {

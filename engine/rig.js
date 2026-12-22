@@ -88,13 +88,17 @@ async function address(url, input) {
 }
 
 // Commands a test could start. You allow each one once, because a map can come from someone else's project.
-function commands(map, test) {
-  const reach = new Set([test.at.split('.')[0]]);
-  for (let n = -1; n !== reach.size;) {
-    n = reach.size;
-    for (const l of map.links) if (reach.has(l.from)) reach.add(l.to);
+const reach = (map, test) => {
+  const at = new Set([test.at.split('.')[0]]);
+  for (let n = -1; n !== at.size;) {
+    n = at.size;
+    for (const l of map.links) if (at.has(l.from)) at.add(l.to);
   }
-  return [...new Set(map.blocks.filter(b => reach.has(b.id) && b.run?.cmd).map(b => b.run.cmd))];
+  return [...at];
+};
+function commands(map, test) {
+  const at = reach(map, test);
+  return [...new Set(map.blocks.filter(b => at.includes(b.id) && b.run?.cmd).map(b => b.run.cmd))];
 }
 
 async function runTest(map, test, cwd, tell = () => {}) {
@@ -188,4 +192,4 @@ async function runTest(map, test, cwd, tell = () => {}) {
   tell(run);
   return run;
 }
-module.exports = { runTest, commands };
+module.exports = { runTest, commands, reach };

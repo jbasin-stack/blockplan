@@ -116,17 +116,6 @@ function cleanMap(m) {
         .slice(0, 20)
         .map(e => ({ at: str(e.at, 90), has: plain(e.has) })),
     }));
-  if (m.brief)
-    out.brief = {
-      problem: str(m.brief.problem, 1200),
-      parts: (m.brief.parts || []).slice(0, 20).map(x => str(x, 160)),
-      leave_out: (m.brief.leave_out || []).slice(0, 20).map(x => str(x, 160)),
-      similar: (m.brief.similar || []).slice(0, 12).map(x => ({
-        name: str(x.name, 80),
-        url: /^https?:\/\//.test(x.url) ? str(x.url, 400) : '',
-        borrow: str(x.borrow, 300),
-      })),
-    };
   return out;
 }
 // Older maps have no pins: make one at each end of every link.
