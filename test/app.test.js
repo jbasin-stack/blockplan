@@ -184,7 +184,7 @@ const eventually = async (check, what) => {
     await page.waitForSelector('.gh >> text=Inside files');
     await page.keyboard.press('Enter');
     await page.click('.cm-content');
-    await page.keyboard.press('Control+Home');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home');
     await page.keyboard.type('# hello\n');
     await page.click('#ed >> text=Save');
     await eventually(() => read('firmware/sensor.py').startsWith('# hello'), 'the edit was not saved');

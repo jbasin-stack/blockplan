@@ -13,7 +13,7 @@
 Blockplan is a desktop IDE for products with more than one kind of part. Open a project folder and it becomes a map: the web page, the 3D-printed case, the schematic, the firmware and the budget, each shown as the real file. Put a [Claude Code](https://code.claude.com/docs) agent on any block, watch its work appear, and approve what you like.
 
 > [!NOTE]
-> **In development.** Blockplan has only been tested on Linux so far. It should run on Windows and macOS, but nobody has tried it there yet. If you do, please [open an issue](https://github.com/jbasin-stack/blockplan/issues) and say how it went.
+> **In development.** Automated tests run on Linux, Windows and macOS, but nobody has used Blockplan by hand on Windows or macOS yet. If you do, please [open an issue](https://github.com/jbasin-stack/blockplan/issues) and say how it went.
 
 ## What it does
 
