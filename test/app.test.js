@@ -11,7 +11,7 @@ const root = path.join(__dirname, '..'),
   project = path.join(T, 'balcony'),
   errors = [],
   shots = process.env.SHOTS,
-  slow = +process.env.FAKE_SLOW || 0;
+  slow = +(process.env.FAKE_SLOW ||= '0.2'); // any faster, and the agents are done before the map can show them
 fs.mkdirSync(project);
 let app,
   page,
