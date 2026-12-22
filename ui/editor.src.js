@@ -22,7 +22,7 @@ const L = {
   json,
   md: markdown,
 };
-export function make(el, name, text, onChange, onSave) {
+export function make(el, name, text, onChange, onSave, dark) {
   const l = L[name.split('.').pop().toLowerCase()];
   return new EditorView({
     parent: el,
@@ -31,7 +31,7 @@ export function make(el, name, text, onChange, onSave) {
       extensions: [
         keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (onSave(), true) }]),
         basicSetup,
-        oneDark,
+        ...(dark ? [oneDark] : []),
         ...(l ? [l()] : []),
         EditorView.updateListener.of(u => u.docChanged && onChange()),
         EditorView.contentAttributes.of({ 'aria-label': name }),

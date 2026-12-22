@@ -55,8 +55,17 @@ if (process.platform === 'darwin') {
   for (const f of ['app', 'engine', 'ui', 'examples', 'package.json', 'LICENSE', 'THIRD_PARTY.md'])
     fs.cpSync(path.join(root, f), path.join(app, f), {
       recursive: true,
-      filter: f => !/editor\.src\.js$|__pycache__/.test(f),
+      filter: f => !/\.src\.js$|__pycache__/.test(f),
     });
+  // The terminal: only the part built for this system.
+  const pty = path.join('node_modules', 'node-pty'),
+    here = `${process.platform}-${process.arch}`;
+  for (const f of ['package.json', 'LICENSE', 'lib', 'build/Release', 'prebuilds/' + here])
+    if (fs.existsSync(path.join(root, pty, f)))
+      fs.cpSync(path.join(root, pty, f), path.join(app, pty, f), {
+        recursive: true,
+        filter: f => !/\.(pdb|test\.js|map)$|obj\.target/.test(f),
+      });
   const sdk = path.join('node_modules', '@anthropic-ai', 'claude-agent-sdk');
   fs.cpSync(path.join(root, sdk), path.join(app, sdk), {
     recursive: true,

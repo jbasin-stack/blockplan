@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, shell, Menu, Notification } = require('electron'),
+const { app, BrowserWindow, dialog, ipcMain, shell, Menu, Notification, webContents } = require('electron'),
   fs = require('fs'),
   path = require('path');
 let win, eng;
@@ -17,6 +17,29 @@ app.on('second-instance', () => {
   }
 });
 // The installer runs the installed app once with this, so Windows and the antivirus check it then, not when you first open it.
+// A page as a picture, so Claude can check its own work. It loads out of sight and closes again.
+const look = async (url, width, height) => {
+  const w = new BrowserWindow({
+    width,
+    height,
+    useContentSize: true,
+    show: false,
+    webPreferences: { partition: 'look', sandbox: true, offscreen: true },
+  });
+  try {
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    await Promise.race([
+      w.loadURL(url),
+      new Promise((_, no) =>
+        setTimeout(no, 15000, new Error('That page took longer than 15 seconds to load.')),
+      ),
+    ]);
+    await new Promise(r => setTimeout(r, 700)); // let it draw
+    return (await w.webContents.capturePage()).toPNG();
+  } finally {
+    w.destroy();
+  }
+};
 const addShortcuts = () => {
   const icon = path.join(__dirname, 'icons', 'icon.ico'),
     made = [
@@ -55,7 +78,7 @@ app.whenReady().then(async () => {
     height: 920,
     minWidth: 720,
     minHeight: 520,
-    backgroundColor: '#0d141d',
+    backgroundColor: '#ffffff',
     title: 'Blockplan',
     icon: path.join(__dirname, 'icons', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
@@ -64,12 +87,14 @@ app.whenReady().then(async () => {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      webviewTag: true, // the browser tab; locked down in will-attach-webview
     },
   });
   times.window = Date.now();
   Menu.setApplicationMenu(null);
   eng = await require('../engine').start({
     data: path.join(app.getPath('userData'), 'engine'),
+    look,
     onNeed: n => {
       // only when you're looking elsewhere
       if (!win || win.isDestroyed() || win.isFocused()) return;
@@ -133,17 +158,46 @@ app.whenReady().then(async () => {
     return { action: 'deny' };
   });
   win.webContents.session.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  // Pages in the browser tab get no access to the app: their own storage, no Node, no preload.
+  win.webContents.on('will-attach-webview', (e, prefs, params) => {
+    delete prefs.preload;
+    Object.assign(prefs, {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+    });
+    params.partition = 'persist:pages';
+    if (params.src && !/^(https?:|about:blank)/.test(params.src)) e.preventDefault();
+  });
+  win.webContents.on('did-attach-webview', (_e, w) => {
+    const web = u => /^https?:/.test(u);
+    w.on('will-navigate', (e, u) => web(u) || e.preventDefault());
+    w.setWindowOpenHandler(({ url }) => {
+      if (web(url)) w.loadURL(url);
+      return { action: 'deny' };
+    });
+    w.session.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  });
+  ipcMain.handle('shot', async (e, id) => {
+    if (!mine(e)) return null;
+    const w = webContents.fromId(+id);
+    if (w?.hostWebContents !== win.webContents) return null;
+    const f = path.join(app.getPath('temp'), `blockplan-page-${Date.now()}.png`);
+    fs.writeFileSync(f, (await w.capturePage()).toPNG());
+    return f;
+  });
   win.on('close', e => {
     const n = eng.busy();
     if (
       n &&
       dialog.showMessageBoxSync(win, {
         type: 'question',
-        buttons: ['Keep Blockplan open', 'Stop agents and close'],
+        buttons: ['Keep Blockplan open', 'Stop and close'],
         defaultId: 0,
         cancelId: 0,
-        message: `${n} agent${n > 1 ? 's are' : ' is'} still working.`,
-        detail: 'Closing Blockplan stops them. Work they already saved is kept.',
+        message: 'Claude is still working.',
+        detail: 'Closing Blockplan stops it. Work it already saved is kept.',
       }) === 0
     )
       e.preventDefault();

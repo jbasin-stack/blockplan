@@ -9,7 +9,7 @@ const http = require('http'),
   crypto = require('crypto');
 const { real, fail, inside, writeAtomic } = require('./util');
 const { findClaude } = require('./claude');
-const { AgentProject } = require('./agents');
+const { LeadProject } = require('./lead');
 const UI = path.join(__dirname, '..', 'ui'),
   EXAMPLE = path.join(__dirname, '..', 'examples', 'plant-monitor');
 const TYPES = {
@@ -31,13 +31,15 @@ const TYPES = {
   mp4: 'video/mp4',
 };
 
-function start({ data, claude, port = 0, onNeed } = {}) {
+function start({ data, claude, port = 0, onNeed, look } = {}) {
   const eng = {
     data: data || path.join(os.homedir(), '.blockplan'),
     claude: claude || process.env.BLOCKPLAN_CLAUDE,
     projects: new Map(),
     clients: new Set(),
     secret: crypto.randomBytes(32),
+    look,
+    origin: () => `http://127.0.0.1:${server.address().port}`,
     need: (p, b, text) => onNeed?.({ pid: p.id, project: p.map.name, block: b.id, name: b.name, text }),
   };
   const token = crypto.randomBytes(24).toString('hex'),
@@ -63,7 +65,7 @@ function start({ data, claude, port = 0, onNeed } = {}) {
     root = real(root);
     let p = [...eng.projects.values()].find(x => x.root === root);
     if (!p) {
-      p = await new AgentProject(root, eng).open();
+      p = await new LeadProject(root, eng).open();
       eng.projects.set(p.id, p);
     } else await p.gitInfo();
     recents = [{ root, name: path.basename(root) }, ...recents.filter(r => r.root !== root)].slice(0, 12);
@@ -132,6 +134,23 @@ function start({ data, claude, port = 0, onNeed } = {}) {
         if (!size) return r.end();
         return fs.createReadStream(f, { end: size - 1 }).pipe(r);
       }
+      if (s[0] === 'lead') {
+        // Claude Code, from the terminal this project started. Its key works for this project only.
+        const p = eng.projects.get(s[1]);
+        if (!p?.pty || !same(q.headers.authorization, `Bearer ${p.leadKey}`))
+          return send(403, { error: 'No.' });
+        if (q.method !== 'POST') return send(405, { error: 'POST only.' });
+        let t = '';
+        for await (const c of q) {
+          t += c;
+          if (t.length > 12e6) throw fail('Too big.', 413);
+        }
+        if (s[2] === 'hook') return send(200, await p.hook(JSON.parse(t)));
+        const a = await p.mcp(JSON.parse(t));
+        if (a) return send(200, a);
+        r.writeHead(202);
+        return r.end();
+      }
       if (s[0] !== 'api') {
         const n = s.join('/') || 'index.html',
           f = path.join(UI, n);
@@ -141,7 +160,7 @@ function start({ data, claude, port = 0, onNeed } = {}) {
           'cache-control': 'no-store',
           'x-frame-options': 'DENY',
           'content-security-policy':
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' http://localhost:* http://127.0.0.1:*; connect-src 'self'; font-src 'self'",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://localhost:* http://127.0.0.1:*; frame-src 'self' http://localhost:* http://127.0.0.1:*; connect-src 'self'; font-src 'self'",
         });
         return fs.createReadStream(f).pipe(r);
       }
@@ -208,6 +227,17 @@ function start({ data, claude, port = 0, onNeed } = {}) {
         await p.setMap(body.map);
         return send(200, {});
       }
+      if (what === 'term' && post) {
+        if (body.start) await p.startLead(body);
+        else if (body.size)
+          p.pty?.resize(Math.max(20, +body.size[0] || 80), Math.max(5, +body.size[1] || 24));
+        else if (body.type) p.type(body.type, body.enter);
+        else p.pty?.write(String(body.d || ''));
+        return send(200, {});
+      }
+      if (what === 'term') return send(200, { d: p.screen || '', on: !!p.pty });
+      if (what === 'agree' && post) return send(200, await p.agree(true));
+      if (what === 'test' && post) return send(200, await p.test(body.id, true, body.allow));
       if (what === 'trust' && post) {
         p.trust();
         return send(200, {});
@@ -252,11 +282,18 @@ function start({ data, claude, port = 0, onNeed } = {}) {
         url: `http://127.0.0.1:${server.address().port}/#${token}`,
         token,
         folder: id => eng.projects.get(id)?.root,
-        busy: () => [...eng.projects.values()].reduce((n, p) => n + Object.keys(p.procs).length, 0),
+        busy: () =>
+          [...eng.projects.values()].reduce(
+            (n, p) => n + Object.keys(p.procs).length + (p.busyLead ? 1 : 0),
+            0,
+          ),
         close: () => {
           clearInterval(tick);
           for (const p of eng.projects.values()) for (const i in p.procs) p.stop(i);
-          for (const p of eng.projects.values()) p.stopDrawing?.();
+          for (const p of eng.projects.values()) {
+            p.stopDrawing?.();
+            p.stopLead();
+          }
           for (const c of eng.clients) c.end();
           server.close();
         },

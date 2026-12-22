@@ -1,294 +1,208 @@
 'use strict';
-// Drives the real desktop app with a stand-in for Claude Code. Linux without a screen: xvfb-run npm run test:app
+// Drives the real desktop app through all five stages, with a stand-in for Claude Code in its terminal.
+// Linux without a screen: xvfb-run npm run test:app
 const { _electron } = require('playwright');
-const { execFileSync } = require('child_process');
 const assert = require('assert');
 const fs = require('fs'),
   os = require('os'),
   path = require('path');
-
-const root = path.join(__dirname, '..');
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'blockplan-app-'));
-const log = path.join(home, 'agent.log');
-const project = path.join(home, 'user', 'engine', 'examples', 'plant-monitor');
-const read = f => fs.readFileSync(path.join(project, f), 'utf8');
-const sent = () =>
-  fs
-    .readFileSync(log, 'utf8')
-    .trim()
-    .split('\n')
-    .map(l => JSON.parse(l))
-    .filter(l => l.t)
-    .map(l => l.t);
-const errors = [];
+const root = path.join(__dirname, '..'),
+  T = fs.mkdtempSync(path.join(os.tmpdir(), 'blockplan-app-')),
+  project = path.join(T, 'balcony'),
+  errors = [],
+  shots = process.env.SHOTS,
+  slow = +process.env.FAKE_SLOW || 0;
+fs.mkdirSync(project);
 let app,
   page,
   passed = 0;
-
-async function launch() {
-  app = await _electron.launch({
-    executablePath: process.env.BLOCKPLAN_APP, // set this to test a packaged build
-    args: [
-      ...(process.env.BLOCKPLAN_APP ? [] : [root]),
-      '--enable-unsafe-swiftshader',
-      '--user-data-dir=' + path.join(home, 'user'),
-      ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
-    ],
-    env: {
-      ...process.env,
-      BLOCKPLAN_CLAUDE: path.join(__dirname, 'fake-claude.js'),
-      FAKE_LOG: log,
-      FAKE_DRAW: '1500',
-    },
-  });
-  page = await app.firstWindow();
-  page.on('pageerror', e => errors.push(e.message));
-}
 const step = async (name, fn) => {
   try {
     await fn();
+    if (shots) await page.screenshot({ path: path.join(shots, `${passed}.png`) });
     passed++;
     console.log('ok   ' + name);
   } catch (e) {
     console.log('FAIL ' + name);
-    await page.screenshot({ path: path.join(home, 'failure.png') }).catch(() => {});
+    await page.screenshot({ path: path.join(T, 'failure.png') }).catch(() => {});
     throw e;
   }
 };
-const pick = async id => {
-  await page.keyboard.press('Escape');
-  await page.click('[aria-label="See everything"]'); // on a small screen the block can be off the edge
-  await page.click(`[data-b=${id}]`);
-  await page.waitForSelector('#pn');
-};
-const say = async text => {
-  await page.fill('#pn textarea', text);
-  await page.click('#pn .ft .btn.a, #pn .ft .btn.am');
-};
-const status = text => page.waitForSelector(`#pn .hd >> text=${text}`, { timeout: 20000 });
-const panel = () => page.innerText('#pn');
-const eventually = async (check, what) => {
-  for (let i = 0; i < 60; i++) {
-    if (await check()) return;
-    await page.waitForTimeout(100);
-  }
-  assert.fail(what);
-};
+const wait = ms => page.waitForTimeout(ms),
+  has = (s, o) => page.waitForSelector(s, o),
+  idle = async () => {
+    await wait(300);
+    await page.waitForFunction(() => document.querySelector('#lstate').textContent !== 'Working', null, {
+      timeout: 90000,
+    });
+  },
+  type = async t => {
+    await page.click('#term');
+    await page.keyboard.type(t, { delay: slow ? 28 : 0 });
+    await page.keyboard.press('Enter');
+  },
+  tab = n => page.click(`#tabs .tab >> text="${n}"`),
+  now = () => page.innerText('#stages .now');
 
 (async () => {
-  await launch();
-  await step('opens the example', async () => {
-    await page.click('text=Try the example');
-    await page.waitForSelector('.c');
-    assert.equal(await page.locator('.c').count(), 10);
+  app = await _electron.launch({
+    executablePath: process.env.BLOCKPLAN_APP, // set this to test an installed build
+    args: [
+      ...(process.env.BLOCKPLAN_APP ? [] : [root]),
+      '--enable-unsafe-swiftshader',
+      '--user-data-dir=' + path.join(T, 'user'),
+      ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+    ],
+    env: { ...process.env, BLOCKPLAN_CLAUDE: path.join(__dirname, 'fake-lead.js') },
+    ...(process.env.VIDEO
+      ? { recordVideo: { dir: process.env.VIDEO, size: { width: 1480, height: 900 } } }
+      : {}),
   });
-  await step('answers a question with buttons', async () => {
-    await pick('alerts');
-    await say('QUESTION');
-    await status('Has a question');
-    assert.equal(await page.innerText('#rail b'), '1');
-    await page.click('.opt >> text=Green');
-    await page.click('.ask .btn.a');
-    await status('Replied');
-    assert.match(await panel(), /You chose: Green/);
+  page = await app.firstWindow();
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', e => errors.push(e.message));
+  await app.evaluate(({ BrowserWindow, dialog }, dir) => {
+    BrowserWindow.getAllWindows()[0].setContentSize(1480, 900);
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, project);
+
+  await step('opens to a blank sheet and starts Claude Code in the terminal', async () => {
+    await page.click('#nolead button.main');
+    await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('Stand-in'));
+    assert.equal(await now(), 'Problem');
+    assert.equal(await page.locator('.card').count(), 0);
   });
-  await step('says no to a risky command', async () => {
-    await say('RISKY');
-    await status('Needs your OK');
-    assert.match(await page.innerText('.ask'), /HIGH IMPACT/);
-    assert.equal(await page.locator('text=Always allow this').count(), 0);
-    await page.click('.ask >> text="No"');
-    await status('Replied');
-    assert.match(await panel(), /Risky deny/);
+  await step('says the problem back and waits for you', async () => {
+    await type('I want a weather station that warns me before frost kills my plants');
+    await idle();
+    await wait(slow * 900);
+    await type('Frost, on my phone. And a page with the readings.');
+    await has('#sheet article button.main');
+    await idle();
   });
-  await step('approves a plan, then the change, then undoes it', async () => {
-    await pick('home');
-    await page.check('.plan input');
-    await say('PLAN');
-    await status('Has a plan');
-    await page.click('text=Approve plan');
-    await status('Ready for you');
-    assert.match(read('app/home/index.html'), /My plants/);
-    await page.click('text=Approve changes');
-    await eventually(
-      () => /Your plants/.test(read('app/home/index.html')),
-      'the approved change never arrived',
-    );
-    await page.click('text=Undo approval');
-    await eventually(() => /My plants/.test(read('app/home/index.html')), 'the approval was not undone');
-    await page.waitForSelector('text=You undid that approval');
-    await page.waitForTimeout(1500); // let the preview finish reloading
+  await step('looks at similar projects, then proposes a layout', async () => {
+    await wait(slow * 1500);
+    await page.click('text=That’s the problem');
+    await has('#gate:not([hidden])');
+    await idle();
+    assert.equal(await page.locator('.card.planned').count(), 6);
+    assert.equal(await now(), 'Layout');
   });
-  await step('points at part of a page', async () => {
-    await page.click('text=Point at it');
-    await page.waitForSelector('#pn iframe[src*="mark=1"]');
-    await page.waitForTimeout(700);
-    const phone = await page.locator('#pn iframe').boundingBox(); // a real mouse click, on the heading
-    await page.mouse.move(phone.x + 22, phone.y + 20);
-    await page.mouse.click(phone.x + 22, phone.y + 21);
-    await page.waitForSelector('.chips button', { timeout: 5000 });
-    await page.keyboard.type('make this bigger');
-    await page.click('#pn .ft .btn.a');
-    await status('Ready for you');
-    assert.match(sent().at(-1), /\[1\] app\/home\/index\.html: <h1> "My plants"/);
+  await step('builds after you approve, with pictures on the map', async () => {
+    await wait(slow * 1500);
+    await page.click('text=Approve and build');
+    await has('.card .pic', { state: 'attached' });
+    await page.waitForFunction(() => document.querySelector('#stages .now')?.textContent === 'Test', null, {
+      timeout: 90000,
+    });
+    await idle();
   });
-  await step('comments on a changed line, then throws the change away', async () => {
-    await page.click('[data-t=diff]');
-    await page.click('.df .p');
-    assert.match(await page.innerText('.chips'), /app\/home\/index\.html line/);
-    await page.click('text=Throw away changes');
-    await page.click('dialog >> text="Throw away"');
-    await status('No agent working');
+  await step('opens the page in its own browser', async () => {
+    await has('#web');
+    await wait(1200);
+    const web = () =>
+      app.evaluate(async ({ webContents }) => {
+        const w = webContents.getAllWebContents().find(w => w.getType() === 'webview');
+        return w.executeJavaScript('[document.querySelector("b").textContent, innerWidth, typeof require]');
+      });
+    assert.equal((await web())[0], '7.8 °C');
+    assert.equal((await web())[2], 'undefined');
+    await page.click('.wid >> text=Phone');
+    await wait(500);
+    assert.equal((await web())[1], 390);
+    if (shots) {
+      const png = await app.evaluate(async ({ webContents }) =>
+        (
+          await webContents
+            .getAllWebContents()
+            .find(w => w.getType() === 'webview')
+            .capturePage()
+        )
+          .toPNG()
+          .toString('base64'),
+      );
+      fs.writeFileSync(path.join(shots, 'web.png'), Buffer.from(png, 'base64'));
+    }
   });
-  await step('points at a 3D part', async () => {
-    await pick('case');
-    await page.click('text=Point at it');
-    await page.waitForTimeout(700);
-    const box = await page.locator('#pn canvas').boundingBox();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.35);
-    assert.match(await page.innerText('.chips'), /at x -?[\d.]+, y -?[\d.]+, z -?[\d.]+/);
+  await step('a test asks once, passes real data and stops where it breaks', async () => {
+    await tab('Map');
+    await wait(slow * 900);
+    await page.click('.tbar >> text=Run');
+    await page.click('text=Allow and run');
+    await has('.res.bad');
+    assert.match(await page.innerText('.res'), /Stopped at Frost alert/);
+    assert.equal(await page.locator('.card.stopped').count(), 1);
+    assert.equal(await page.locator('.allow').count(), 0);
   });
-  await step('messages an agent mid-task, then stops one', async () => {
-    await pick('home');
-    await say('SLOW3');
-    await status('Thinking');
-    await page.fill('#pn textarea', 'again thanks');
-    await page.click('text=Send now');
-    await status('Ready for you');
-    assert.equal(sent().at(-1), 'again thanks');
-    await page.click('text=Approve changes');
-    await page.waitForSelector('text=Undo approval');
-    await say('SLOW');
-    await status('Thinking');
-    await page.click('text=Stop agent');
-    await status('You stopped it');
-  });
-  await step('a click still lands while another agent is sending updates', async () => {
-    await pick('site');
-    await say('SLOW3');
-    await status('Thinking');
-    await pick('battery');
-    await page.fill('#pn textarea', 'QUESTION');
-    const box = await page.locator('#pn .ft .btn.a').boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.waitForTimeout(4500);
-    await page.mouse.up();
-    await status('Has a question');
-  });
-  await step('runs a check', async () => {
-    await pick('sensor');
-    await page.click('text=Run check');
-    await page.waitForSelector('.ck >> text=/Passed|Failed/', { timeout: 30000 });
-    assert.match(await page.innerText('.ck'), /Passed/);
-  });
-  await step('finds text inside files and edits one', async () => {
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Control+k');
-    await page.keyboard.type('one bad reading');
-    await page.waitForSelector('.gh >> text=Inside files');
+  await step('Claude reads the log, fixes the block, and the test passes', async () => {
+    await wait(slow * 1800);
+    await page.click('text=Ask Claude why');
+    await wait(300);
     await page.keyboard.press('Enter');
+    await wait(400);
+    await idle();
+    await wait(slow * 900);
+    await page.click('.tbar >> text=Run');
+    await has('.res.ok');
+    assert.equal(await page.locator('#stages .done').count(), 5);
+  });
+  await step('a block shows its picture, last data, files and log; files open and save', async () => {
+    await wait(slow * 1200);
+    await page.click('[data-id=alerts] header');
+    assert.match(await page.innerText('.info'), /"change": -5\.4/);
+    await page.click('.files >> text=blocks/alerts/alerts.js');
     await page.click('.cm-content');
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home');
-    await page.keyboard.type('# hello\n');
-    await page.click('#ed >> text=Save');
-    await eventually(() => read('firmware/sensor.py').startsWith('# hello'), 'the edit was not saved');
-    await page.click('#tabs >> text=Map');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('// mine');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
+    await wait(500);
+    assert.match(fs.readFileSync(path.join(project, 'blocks/alerts/alerts.js'), 'utf8'), /\/\/ mine$/);
   });
-  await step('adds a block', async () => {
-    await page.click('text=Add block');
-    await page.fill('[name=name]', 'Checkout page');
-    await page.fill('[name=what]', 'Sells kits');
-    await page.click('dialog >> text="Add block" >> nth=-1');
-    await eventually(() => /Checkout page/.test(read('.blockplan/map.json')), 'the map was not saved');
+  await step('dragging joins pins of one type only, and nothing else moves', async () => {
+    await tab('Map');
+    await wait(500);
+    const mid = async s => {
+        const b = await page.locator(s).boundingBox();
+        return [b.x + b.width / 2, b.y + b.height / 2];
+      },
+      where = () => page.$$eval('.card', l => l.map(n => n.style.cssText).join()),
+      pull = async (a, b) => {
+        await page.mouse.move(...(await mid(`[data-pin="${a}"].out i`)));
+        await page.mouse.down();
+        await page.mouse.move(...(await mid(`[data-pin="${b}"]:not(.out) i`)), { steps: 6 });
+        await page.mouse.up();
+        await wait(700);
+      },
+      before = await where(),
+      wires = () => page.locator('.wire').count(),
+      n = await wires();
+    await pull('alerts.alert', 'page.trend');
+    assert.equal(await wires(), n);
+    assert.match(await page.innerText('#toast'), /can't join/);
+    await pull('cleanup.reading', 'page.trend');
+    assert.equal((await wires()) + (await page.locator('.tag.out').count()), n + 1);
+    assert.equal(await where(), before);
   });
-  await step('asks before running agents in someone else’s project', async () => {
-    const other = path.join(home, 'their project');
-    fs.mkdirSync(path.join(other, 'src'), { recursive: true });
-    fs.writeFileSync(path.join(other, 'src', 'main.py'), 'print(1)\n');
-    const git = (...a) =>
-      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: other });
-    git('init', '-q');
-    git('add', '-A');
-    git('commit', '-qm', 'one');
-    await app.evaluate(({ dialog }, dir) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
-    }, other);
-    await page.click('.proj');
-    await page.click('text=Open folder');
-    await page.waitForSelector('.c');
-    await pick('src');
-    await say('QUESTION');
-    await page.waitForSelector('text=Do you trust this project?');
-    const before = sent().length;
-    await page.click('text=Cancel');
-    await page.waitForTimeout(300);
-    assert.equal(sent().length, before);
-    assert.equal(await page.inputValue('#pn textarea'), 'QUESTION');
-    await page.click('#pn .ft .btn.a');
-    await page.click('text=I trust it');
-    await status('Has a question');
-  });
-  await step('shows a picture as a picture, whatever the map calls it', async () => {
-    const dir = path.join(home, 'mislabeled');
-    fs.mkdirSync(path.join(dir, '.blockplan'), { recursive: true });
-    fs.copyFileSync(path.join(root, 'docs/images/find.png'), path.join(dir, 'shot.png'));
-    fs.writeFileSync(path.join(dir, 'data.bin'), Buffer.from([1, 0, 2, 0, 3]));
-    const block = (id, group, preview) => ({ id, name: id, group, kind: 'code', preview, files: [preview] });
-    fs.writeFileSync(
-      path.join(dir, '.blockplan/map.json'),
-      JSON.stringify({
-        name: 'Mislabeled',
-        groups: ['a', 'b'].map(id => ({ id, name: id })),
-        blocks: [block('pic', 'a', 'shot.png'), block('bin', 'b', 'data.bin')],
-        links: [{ from: 'pic', to: 'bin', label: 'pixels' }],
-      }),
+  await step('opens the same project again, dark, terminal at the bottom', async () => {
+    await page.click('#view');
+    await page.click('#menu >> text=Dark');
+    await page.click('#view');
+    await page.click('#menu >> text=At the bottom');
+    await page.reload();
+    await has('.card.built');
+    await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.trim().length > 20);
+    await wait(800);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.dataset.theme + document.body.dataset.dock),
+      'darkbottom',
     );
-    await app.evaluate(({ dialog }, dir) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
-    }, dir);
-    await page.click('.proj');
-    await page.click('text=Open folder');
-    await page.waitForSelector('[data-b=pic] .th img');
-    await page.waitForSelector('[data-b=bin] .th >> text=No picture for .bin files yet');
-    assert.match(await page.innerText('.lb'), /[→←↓↑] pixels/);
-    assert.match(await page.innerText('#key'), /color of the group/);
   });
-  await step('opens a block for a screen reader', async () => {
-    await page.waitForTimeout(1600);
-    await page.evaluate(() => document.querySelector('[data-b=pic]').click());
-    await page.waitForSelector('#pn');
-    assert.match(await page.innerText('#key'), /Goes out of pic/);
-  });
-  await step('shows a redraw working, then finished', async () => {
-    const dir = path.join(home, 'no map');
-    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'src', 'main.py'), 'print(1)\n');
-    await app.evaluate(({ dialog }, dir) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
-    }, dir);
-    await page.click('.proj');
-    await page.click('text=Open folder');
-    await page.click('text=Redraw with Claude');
-    await page.click('text=I trust it');
-    await page.waitForSelector('#hint >> text=2 files read');
-    await page.click('#hint >> text=Stop');
-    await page.waitForSelector('text=Your map is unchanged');
-    await page.click('text=Redraw with Claude');
-    await page.waitForSelector('#hint >> text=Reading site/index.html');
-    await page.waitForSelector('text=Claude drew a new map with 1 block.');
-    assert.equal(await page.locator('#hint').count(), 0);
-  });
-  await step('no errors in the window', async () => assert.deepEqual(errors, []));
-  await app.evaluate(({ dialog }) => {
-    dialog.showMessageBoxSync = () => 1;
-  });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(fs.readdirSync(project).sort(), ['blocks', 'data']); // nothing of Blockplan's in your folder
   await app.close();
-  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
-  console.log(`${passed} checks passed`);
+  console.log(`${passed} passed`);
 })().catch(async e => {
-  console.error(e);
-  console.error('Screenshot, if any: ' + path.join(home, 'failure.png'));
-  await app?.evaluate(({ app }) => app.exit(1)).catch(() => {});
+  console.log(e.message.slice(0, 900), errors, T);
+  await app?.close().catch(() => {});
   process.exit(1);
 });

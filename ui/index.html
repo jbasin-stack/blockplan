@@ -4,19 +4,33 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Blockplan</title>
+    <link rel="stylesheet" href="term.css" />
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <div id="app">
-      <div id="start">
-        <div class="st boot" role="status">
-          <img src="icon.svg" width="56" height="56" alt="" /><span>Opening Blockplan</span>
+    <header id="bar">
+      <button id="proj" aria-haspopup="true">Blockplan</button>
+      <ol id="stages" aria-label="Stages"></ol>
+      <button id="view" aria-haspopup="true">View</button>
+    </header>
+    <main>
+      <section id="work">
+        <div id="tabs" role="tablist"></div>
+        <div id="pages"></div>
+      </section>
+      <div id="grip" role="separator" aria-label="Resize the terminal"></div>
+      <section id="lead" aria-label="Terminal">
+        <div id="lbar">
+          <span id="ltitle">Terminal</span><span id="lstate" role="status"></span
+          ><button id="again" hidden>New session</button>
         </div>
-      </div>
-    </div>
+        <div id="term"></div>
+        <div id="nolead"></div>
+      </section>
+    </main>
     <div id="toast" role="status" aria-live="polite"></div>
-    <script src="stl.js"></script>
-    <script src="wires.js"></script>
+    <script src="term.js"></script>
+    <script src="layout.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

@@ -31,7 +31,8 @@ function realClaude(bin) {
     );
   return path.join(path.dirname(bin), m[1]);
 }
-function launch(bin, args, cwd) {
+// What to start, and with which settings, so a session inside Blockplan never thinks it is inside another one.
+function command(bin, args) {
   const env = { ...process.env };
   for (const k of [
     'CLAUDECODE',
@@ -44,9 +45,13 @@ function launch(bin, args, cwd) {
   bin = realClaude(bin);
   const js = /\.[cm]?js$/i.test(bin);
   if (js) env.ELECTRON_RUN_AS_NODE = '1';
-  return spawn(js ? process.execPath : bin, js ? [bin, ...args] : args, {
+  return { file: js ? process.execPath : bin, args: js ? [bin, ...args] : args, env };
+}
+function launch(bin, args, cwd) {
+  const c = command(bin, args);
+  return spawn(c.file, c.args, {
     cwd,
-    env,
+    env: c.env,
     windowsHide: true,
     detached: !WIN,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -82,4 +87,4 @@ function inbox() {
   };
 }
 
-module.exports = { findClaude, launch, inbox };
+module.exports = { findClaude, command, launch, inbox };

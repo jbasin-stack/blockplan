@@ -42,7 +42,10 @@ class Project {
     this.live = {};
     this.procs = {};
     this.lock = Promise.resolve();
-    this.mapFile = path.join(root, '.blockplan', 'map.json');
+    // The map lives in Blockplan's own folder, so nothing of ours lands in your project. A project that
+    // already carries a map, like the example, keeps using it.
+    const theirs = path.join(root, '.blockplan', 'map.json');
+    this.mapFile = fs.existsSync(theirs) ? theirs : path.join(eng.data, 'maps', this.id + '.json');
     try {
       this.saved = JSON.parse(fs.readFileSync(this.store, 'utf8'));
     } catch {
