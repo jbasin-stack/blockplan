@@ -55,6 +55,8 @@
   box-sizing: border-box;
   min-width: 0;
   corner-shape: superellipse(1.4);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mu) 45%, transparent) transparent;
 }
 [hidden] {
   display: none !important;
@@ -294,7 +296,6 @@ main {
 #pct {
   width: 50px;
   padding: 0 !important;
-  font-variant-numeric: tabular-nums;
 }
 #now {
   position: absolute;

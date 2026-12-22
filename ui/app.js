@@ -409,7 +409,7 @@
   const cond = w => `${w.field} ${w.op === 'has' ? 'has' : w.op} ${w.value}`;
   // What the last test did, per block and per wire.
   function trace() {
-    const r = P?.guide.run,
+    const r = !draft() && P?.guide.run,
       t = { b: {}, w: new Map() };
     for (const s of r?.steps || []) {
       if (!s.held) t.b[s.block] = s;
@@ -895,7 +895,7 @@
   function tests() {
     const n = $('#tests'),
       l = (!draft() && P?.map.tests) || [];
-    n.hidden = !l.length;
+    n.hidden = !l.length || P.guide.ask === 'work';
     if (n.hidden) return;
     if (!l.some(t => t.id === test)) test = l[0].id;
     const t = l.find(x => x.id === test),
