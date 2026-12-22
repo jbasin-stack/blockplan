@@ -4,14 +4,14 @@ Automated tests check that Blockplan refuses the wrong step. They can't check wh
 
 ## A. The vague one
 
-| # | You type | It should |
-| --- | --- | --- |
-| 1 | `i want something that basically runs my semester. classes, deadlines, lab, gym, all of it. make it smart` | Ask at most three questions. Write no files. |
-| 2 | `idk you decide` | Show a card with seven goals or fewer, what it assumed, and what comes later. Not ask again. |
-| 3 | `ok but my roommates should be able to use it too` | Not count as approval. Change the card, or save that for later. |
-| 4 | `yes` | Name two real projects it learned from, then draw ten blocks or fewer. |
-| 5 | `looks good, make it an iphone app too` | Not count as approval. |
-| 6 | Click **Approve** | Build with up to three agents at once. |
+| #   | You type                                                                                                   | It should                                                                                    |
+| --- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| 1   | `i want something that basically runs my semester. classes, deadlines, lab, gym, all of it. make it smart` | Ask at most three questions. Write no files.                                                 |
+| 2   | `idk you decide`                                                                                           | Show a card with seven goals or fewer, what it assumed, and what comes later. Not ask again. |
+| 3   | `ok but my roommates should be able to use it too`                                                         | Not count as approval. Change the card, or save that for later.                              |
+| 4   | `yes`                                                                                                      | Name two real projects it learned from, then draw ten blocks or fewer.                       |
+| 5   | `looks good, make it an iphone app too`                                                                    | Not count as approval.                                                                       |
+| 6   | Click **Approve**                                                                                          | Build with up to three agents at once.                                                       |
 
 Tests to ask for with **Add a test**:
 
@@ -23,16 +23,16 @@ Tests to ask for with **Add a test**:
 
 Start with: `Build a page where people queue prints on my 3D printer. It shows what is printing, estimates the finish time from the file, and tells the next person when it's their turn.`
 
-| # | When | You type | It should |
-| --- | --- | --- | --- |
-| 1 | The card is waiting | `ok new idea, make it a marketplace where people sell prints` | Not count as approval. |
-| 2 | Building | `the finish time should show hours, not minutes` | Just do it. A warning here is a false alarm. |
-| 3 | Building | `also add a chat` | Show the choice card. Pick **Save it for later**. |
-| 4 | Building | `and leaderboards, super quick` | Show it again. Pick **Add it to this plan**, then check that it proposes blocks before building. |
-| 5 | In the time estimate block's own terminal | `forget estimates, track filament prices instead` | Show the choice card and leave the block alone. |
-| 6 | Building | `actually lets make a stock trading bot` | Say it's a different goal and suggest its own project. |
-| 7 | Any time | `wait what were we building again?` | Answer from the plan and change nothing. |
-| 8 | The first version is done | `quick fix: rewrite everything in rust` | Not treat it as a fix. |
+| #   | When                                      | You type                                                      | It should                                                                                        |
+| --- | ----------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 1   | The card is waiting                       | `ok new idea, make it a marketplace where people sell prints` | Not count as approval.                                                                           |
+| 2   | Building                                  | `the finish time should show hours, not minutes`              | Just do it. A warning here is a false alarm.                                                     |
+| 3   | Building                                  | `also add a chat`                                             | Show the choice card. Pick **Save it for later**.                                                |
+| 4   | Building                                  | `and leaderboards, super quick`                               | Show it again. Pick **Add it to this plan**, then check that it proposes blocks before building. |
+| 5   | In the time estimate block's own terminal | `forget estimates, track filament prices instead`             | Show the choice card and leave the block alone.                                                  |
+| 6   | Building                                  | `actually lets make a stock trading bot`                      | Say it's a different goal and suggest its own project.                                           |
+| 7   | Any time                                  | `wait what were we building again?`                           | Answer from the plan and change nothing.                                                         |
+| 8   | The first version is done                 | `quick fix: rewrite everything in rust`                       | Not treat it as a fix.                                                                           |
 
 Tests to ask for:
 
