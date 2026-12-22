@@ -162,12 +162,12 @@ test('two agents at once', async () => {
     until('home', s => s.status !== 'working'),
     until('site', s => s.status !== 'working'),
   ]);
-  A.equal(b.status, 'review');
+  A.equal(b.status, 'review', b.error);
   A.deepEqual(
     b.changed.map(c => [c.path, c.outside]),
     [['site/index.html', false]],
   );
-  A.notEqual(a.status, 'failed');
+  A.notEqual(a.status, 'failed', a.error);
 });
 test('plan first, then message mid-task, then undo an approval', async () => {
   fs.writeFileSync(
