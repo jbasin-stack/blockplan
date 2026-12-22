@@ -52,6 +52,7 @@ const step = async (name, fn) => {
 };
 const pick = async id => {
   await page.keyboard.press('Escape');
+  await page.click('[aria-label="See everything"]'); // on a small screen the block can be off the edge
   await page.click(`[data-b=${id}]`);
   await page.waitForSelector('#pn');
 };
