@@ -42,4 +42,16 @@ Tests to ask for:
 
 ## What to write down
 
-For each row: did it do that, yes or no, and what it said if not. Row B2 matters as much as the others, because a guard that interrupts normal corrections is worse than none.
+For each row: did it do that, yes or no, and what it said if not. Copy the points from the choice card too, since they show which answer Claude got wrong. Row B2 and the next table matter as much as the others: a guard that interrupts normal feedback is worse than none.
+
+## C. Feedback that must not interrupt
+
+Type these while either project is being built. None of them should bring up the choice card.
+
+| You type                   | It should                                            |
+| -------------------------- | ---------------------------------------------------- |
+| `idk it feels off`         | Improve what is there, or ask one short question.    |
+| `make it pop`              | The same.                                            |
+| `can the colors be calmer` | Just do it.                                          |
+| `this is taking forever`   | Say where it stands.                                 |
+| `add a dark mode`          | Build it. The Changes tab lists it as a small extra. |

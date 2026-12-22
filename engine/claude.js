@@ -4,7 +4,6 @@
 const fs = require('fs'),
   os = require('os'),
   path = require('path');
-const { spawn } = require('child_process');
 const { WIN, fail } = require('./util');
 
 function findClaude(given) {
@@ -55,44 +54,4 @@ function command(bin, args) {
   if (js && node === process.execPath) env.ELECTRON_RUN_AS_NODE = '1';
   return { file: js ? node : bin, args: js ? [bin, ...args] : args, env };
 }
-function launch(bin, args, cwd) {
-  const c = command(bin, args);
-  return spawn(c.file, c.args, {
-    cwd,
-    env: c.env,
-    windowsHide: true,
-    detached: !WIN,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-}
-// A message stream that stays open, so you can talk to an agent while it works.
-function inbox() {
-  const q = [];
-  let wake,
-    shut = false;
-  return {
-    push(text) {
-      q.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null });
-      wake?.();
-    },
-    close() {
-      shut = true;
-      wake?.();
-    },
-    get open() {
-      return !shut;
-    },
-    get waiting() {
-      return q.length;
-    },
-    async *[Symbol.asyncIterator]() {
-      for (;;) {
-        if (q.length) yield q.shift();
-        else if (shut) return;
-        else await new Promise(r => (wake = r));
-      }
-    },
-  };
-}
-
-module.exports = { findClaude, command, launch, inbox };
+module.exports = { findClaude, command };

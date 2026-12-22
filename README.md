@@ -24,7 +24,19 @@ Every new feature starts with a card: what it has to do, and what is left out. C
 
 ### Stay on it
 
-Ask for something the plan doesn't cover and work stops while you choose: save it for later, add it, pause and switch, or make it its own project. Blocks outside the current work stay locked.
+Corrections and vague feedback never interrupt you. When you ask for something new, Blockplan scores how far it is from the plan. Small extras are built and written down. At four points work stops while you choose: save it for later, add it, pause and switch, or make it its own project.
+
+| It… | Points |
+| --- | --- |
+| is a different product | 4 |
+| drops an agreed goal (always asks) | 3 |
+| serves none of the agreed goals | 2 |
+| brings back something you left out | 2 |
+| needs a new block | 2 each |
+| changes a block outside this work | 1 each |
+| needs new hardware, an account or a paid service | 1 each |
+
+Claude answers those questions and Blockplan does the counting. Small extras also share a budget of eight points, so ten little additions can't slip through. **View** makes it ask sooner or later.
 
 ![A request outside the plan, shown beside what was agreed](docs/images/next/shift.png)
 

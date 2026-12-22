@@ -468,16 +468,21 @@ async function builder(said) {
         JSON.stringify({ who, prompt: l, told: h.hookSpecificOutput?.additionalContext }) + '\n',
       );
     if (/hit the limit/.test(l)) return hook('StopFailure', { error: 'rate_limit' });
-    if (who === 'lead' && /language flashcards|send a text to my neighbour/.test(l)) {
+    if (who === 'lead' && /language flashcards|send a text to my neighbor/.test(l)) {
       const far = /flashcards/.test(l);
-      await tool('outside_plan', {
-        title: far ? 'Language flashcards' : 'Tell the neighbour',
+      await tool('check_scope', {
+        title: far ? 'Language flashcards' : 'Tell the neighbor',
         asked: far
           ? 'An app that teaches you Spanish with flashcards.'
-          : 'Your neighbour should get the frost warning on their phone too.',
-        fit: far ? 'different' : 'bigger',
+          : 'Your neighbor should get the frost warning on their phone too.',
         parts: far ? ['Make flashcards', 'Quiz you every day'] : ['Send the warning to a second number'],
+        serves: 0,
+        left_out: 0,
+        replaces: 0,
+        new_blocks: far ? 2 : 0,
         blocks: far ? [] : ['phone'],
+        needs: far ? [] : ['a text message service'],
+        other_product: far,
       });
       await talk('That is outside what we agreed. You can choose what happens to it on the map.');
       return hook('Stop', {});

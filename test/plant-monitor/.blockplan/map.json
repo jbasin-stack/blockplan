@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "name": "Plant monitor",
+  "goal": "A sensor in the pot that tells my phone when a plant needs water.",
+  "groups": [
+    {
+      "id": "plan",
+      "name": "Plan",
+      "x": 0,
+      "y": 0,
+      "cols": 2
+    },
+    {
+      "id": "phone",
+      "name": "Phone app",
+      "x": 720,
+      "y": 0,
+      "cols": 2
+    },
+    {
+      "id": "hardware",
+      "name": "Hardware",
+      "x": 0,
+      "y": 400,
+      "cols": 2
+    },
+    {
+      "id": "firmware",
+      "name": "Firmware",
+      "x": 720,
+      "y": 400,
+      "cols": 3
+    },
+    {
+      "id": "launch",
+      "name": "Launch",
+      "x": 1440,
+      "y": 0,
+      "cols": 1
+    }
+  ],
+  "blocks": [
+    {
+      "id": "goal",
+      "name": "Goal",
+      "what": "What it must do, and what it won't.",
+      "group": "plan",
+      "kind": "doc",
+      "preview": "docs/goal.md",
+      "files": ["docs/goal.md"],
+      "check": ""
+    },
+    {
+      "id": "parts",
+      "name": "Parts and cost",
+      "what": "Everything to buy, with prices.",
+      "group": "plan",
+      "kind": "table",
+      "preview": "docs/parts.csv",
+      "files": ["docs/parts.csv"],
+      "check": ""
+    },
+    {
+      "id": "home",
+      "name": "Plant list",
+      "what": "Shows every plant and which one needs water.",
+      "group": "phone",
+      "kind": "phone",
+      "preview": "app/home/index.html",
+      "files": ["app/home/"],
+      "check": ""
+    },
+    {
+      "id": "alerts",
+      "name": "Alerts",
+      "what": "Tells you when a plant is dry.",
+      "group": "phone",
+      "kind": "phone",
+      "preview": "app/alerts/index.html",
+      "files": ["app/alerts/"],
+      "check": ""
+    },
+    {
+      "id": "case",
+      "name": "Case",
+      "what": "Printed case with a stake for the soil.",
+      "group": "hardware",
+      "kind": "cad",
+      "preview": "hardware/case/model.stl",
+      "files": ["hardware/case/"],
+      "check": ""
+    },
+    {
+      "id": "circuit",
+      "name": "Circuit",
+      "what": "Battery, controller and soil sensor.",
+      "group": "hardware",
+      "kind": "image",
+      "preview": "hardware/circuit/schematic.svg",
+      "files": ["hardware/circuit/"],
+      "check": ""
+    },
+    {
+      "id": "sensor",
+      "name": "Soil sensor",
+      "what": "Turns raw readings into dry or fine.",
+      "group": "firmware",
+      "kind": "code",
+      "preview": "firmware/sensor.py",
+      "files": ["firmware/sensor.py", "firmware/test_sensor.py"],
+      "check": "python -m unittest discover -s firmware"
+    },
+    {
+      "id": "battery",
+      "name": "Battery saver",
+      "what": "Sleeps between readings.",
+      "group": "firmware",
+      "kind": "code",
+      "preview": "firmware/sleep.py",
+      "files": ["firmware/sleep.py"],
+      "check": ""
+    },
+    {
+      "id": "readings",
+      "name": "Test readings",
+      "what": "Moisture over 30 days.",
+      "group": "firmware",
+      "kind": "image",
+      "preview": "data/readings.svg",
+      "files": ["data/"],
+      "check": ""
+    },
+    {
+      "id": "site",
+      "name": "Website",
+      "what": "Explains it and shows how to build one.",
+      "group": "launch",
+      "kind": "web",
+      "preview": "site/index.html",
+      "files": ["site/"],
+      "check": ""
+    }
+  ],
+  "links": [
+    {
+      "from": "goal",
+      "to": "parts",
+      "label": "budget"
+    },
+    {
+      "from": "parts",
+      "to": "case",
+      "label": "part sizes"
+    },
+    {
+      "from": "circuit",
+      "to": "case",
+      "label": "board size"
+    },
+    {
+      "from": "circuit",
+      "to": "sensor",
+      "label": "sensor pin"
+    },
+    {
+      "from": "sensor",
+      "to": "readings",
+      "label": "moisture level"
+    },
+    {
+      "from": "battery",
+      "to": "sensor",
+      "label": "wakes it up"
+    },
+    {
+      "from": "sensor",
+      "to": "alerts",
+      "label": "dry or fine"
+    },
+    {
+      "from": "sensor",
+      "to": "home",
+      "label": "moisture level"
+    },
+    {
+      "from": "home",
+      "to": "site",
+      "label": "screenshots"
+    }
+  ]
+}

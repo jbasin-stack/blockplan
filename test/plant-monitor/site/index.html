@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        font:
+          20px/1.5 system-ui,
+          sans-serif;
+        background: #16301f;
+        color: #f0f5ea;
+      }
+      main {
+        max-width: 1080px;
+        margin: auto;
+        padding: 88px 40px;
+        display: grid;
+        grid-template-columns: 1.2fr 1fr;
+        gap: 56px;
+        align-items: center;
+      }
+      h1 {
+        font-size: 68px;
+        line-height: 1.05;
+        margin-bottom: 24px;
+      }
+      p {
+        color: #c5d6c4;
+        margin-bottom: 32px;
+      }
+      a {
+        display: inline-block;
+        background: #d7f28a;
+        color: #16301f;
+        font-weight: 700;
+        padding: 16px 28px;
+        border-radius: 14px;
+        text-decoration: none;
+      }
+      svg {
+        width: 100%;
+      }
+      @media (max-width: 700px) {
+        main {
+          grid-template-columns: 1fr;
+          padding: 48px 24px;
+        }
+        h1 {
+          font-size: 44px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div>
+        <h1>Your plant will text you.</h1>
+        <p>Push the sensor into the pot. Your phone tells you when the soil is dry.</p>
+        <a href="#">Build one</a>
+      </div>
+      <svg viewBox="0 0 300 320" role="img" aria-label="Plant in a pot with a sensor">
+        <path
+          d="M150 190C150 120 90 110 70 50c60 0 90 40 80 140zM150 190c0-60 50-90 95-100 0 60-40 90-95 100z"
+          fill="#8fcf6a"
+        />
+        <path d="M80 190h140l-18 110H98z" fill="#d98a4e" />
+        <rect x="180" y="140" width="22" height="90" rx="6" fill="#f0f5ea" />
+        <circle cx="191" cy="156" r="5" fill="#d7f28a" />
+      </svg>
+    </main>
+  </body>
+</html>

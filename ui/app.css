@@ -663,6 +663,17 @@ main {
   gap: 8px 20px;
   margin: 0 0 24px;
 }
+.score {
+  margin: -8px 0 22px;
+  color: var(--mu);
+}
+.score summary {
+  cursor: pointer;
+}
+.score .sim {
+  margin: 10px 0 0;
+  gap: 4px 14px;
+}
 .picks {
   display: flex;
   flex-wrap: wrap;

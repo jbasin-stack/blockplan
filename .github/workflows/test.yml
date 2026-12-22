@@ -19,10 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
       - run: npm ci
-      - run: npx prettier --check app engine ui demo test scripts
+      - run: npx prettier --check app engine ui test scripts
       - run: npm test
       - if: runner.os == 'Linux'
         run: xvfb-run -a npm run test:app

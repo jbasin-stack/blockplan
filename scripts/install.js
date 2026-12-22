@@ -52,7 +52,7 @@ if (process.platform === 'darwin') {
   fs.cpSync(bare, built, { recursive: true, verbatimSymlinks: true });
   fs.renameSync(path.join(built, 'electron' + exe), path.join(built, 'Blockplan' + exe));
   fs.rmSync(path.join(built, 'resources', 'default_app.asar'), { force: true });
-  for (const f of ['app', 'engine', 'ui', 'examples', 'package.json', 'LICENSE', 'THIRD_PARTY.md'])
+  for (const f of ['app', 'engine', 'ui', 'package.json', 'LICENSE', 'THIRD_PARTY.md'])
     fs.cpSync(path.join(root, f), path.join(app, f), {
       recursive: true,
       filter: f => !/\.src\.js$|__pycache__/.test(f),
@@ -66,11 +66,6 @@ if (process.platform === 'darwin') {
         recursive: true,
         filter: f => !/\.(pdb|test\.js|map)$|obj\.target/.test(f),
       });
-  const sdk = path.join('node_modules', '@anthropic-ai', 'claude-agent-sdk');
-  fs.cpSync(path.join(root, sdk), path.join(app, sdk), {
-    recursive: true,
-    filter: f => !/\.d\.ts$|bridge\.mjs$|browser-sdk\.js$/.test(f),
-  });
 }
 
 if (process.platform === 'win32') {

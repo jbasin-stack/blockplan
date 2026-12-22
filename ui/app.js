@@ -820,9 +820,25 @@
             'ul',
             {},
             x.parts.map(t => el('li', {}, t)),
-            x.blocks.length > 0 &&
-              el('li', {}, `Changes to ${x.blocks.map(i => B(i)?.name || i).join(', ')}`),
           ),
+        ),
+      ),
+      el(
+        'details.score',
+        { open: true },
+        el(
+          'summary',
+          {},
+          x.piled
+            ? `Small extras have added up: ${x.piled} points so far, and this is ${x.points} more`
+            : x.points < x.limit
+              ? 'This drops something you agreed on'
+              : `${x.points} points off the plan. You’re asked at ${x.limit}`,
+        ),
+        el(
+          'dl.sim',
+          {},
+          x.why.map(w => [el('dt', {}, `+${w.n}`), el('dd', {}, w.text)]),
         ),
       ),
       el(
@@ -1752,6 +1768,14 @@
       ['Whole window', () => dock('full'), d === 'full'],
       ['Bigger text', () => font(1)],
       ['Smaller text', () => font(-1)],
+      P && ['Ask me about requests off the plan'],
+      ...(P
+        ? [
+            ['relaxed', 'Only big shifts', '6 points'],
+            ['normal', 'Normal', '4 points'],
+            ['strict', 'Almost anything new', '2 points'],
+          ].map(([k, t, sub]) => [t, () => tried(() => p('max', { strict: k })), P.guide.strict === k, sub])
+        : []),
       P && ['Agents working at once'],
       ...(P
         ? [1, 2, 3, 5, 8].map(n => [String(n), () => tried(() => p('max', { n })), P.guide.max === n])

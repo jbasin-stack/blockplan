@@ -2,7 +2,6 @@
 
 | Project | License | Used for |
 | --- | --- | --- |
-| [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) | [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance), not open source | Talking to Claude Code. npm installs it; this repository doesn't include it. |
 | [Electron](https://github.com/electron/electron) | MIT | The desktop window |
 | [CodeMirror](https://codemirror.net) | MIT | The code editor |
 | [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) | [SIL OFL 1.1](ui/fonts/LICENSE-schibsted-grotesk.txt) | Text |

@@ -2,7 +2,7 @@
 // Builds the app for the system you're on: npm run package. Extra words go to the packager,
 // for example: npm run package -- --platform=win32 --arch=x64
 const { spawnSync } = require('child_process');
-const leaveOut = ['^/(dist|test|demo|docs|scripts|\\.github)($|/)', '\\.src\\.js$', 'claude-agent-sdk-'];
+const leaveOut = ['^/(dist|test|docs|scripts|\\.github)($|/)', '\\.src\\.js$'];
 const args = [
   '--yes',
   '@electron/packager@20',

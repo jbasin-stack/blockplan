@@ -6,6 +6,7 @@ const { test, before, after } = require('node:test'),
   os = require('os'),
   path = require('path');
 const { LeadProject, approves } = require('../engine/lead');
+const { score, decide } = require('../engine/scope');
 let T, root, p, typed;
 const eng = () => ({
   data: path.join(T, 'data'),
@@ -54,6 +55,20 @@ const block = (id, section) => ({
     leave_out: ['Accounts'],
     assumed: ['Notes are PDFs'],
     blocks: [],
+    ...more,
+  }),
+  // A request, as Claude would describe it. Nothing about it is off the plan unless a test says so.
+  ask = more => ({
+    title: 'Something',
+    asked: 'Something new.',
+    parts: ['Something'],
+    serves: 0,
+    left_out: 0,
+    replaces: 0,
+    new_blocks: 0,
+    blocks: [],
+    needs: [],
+    other_product: false,
     ...more,
   }),
   similar = {
@@ -131,14 +146,49 @@ test('a vague idea has to become a small first step', async () => {
 });
 test('every message reminds Claude what was agreed', async () => {
   const c = (await say('make it a stock trading bot')).hookSpecificOutput.additionalContext;
-  A.match(c, /What was agreed: Read notes; Make a quiz/);
-  A.match(c, /Left out on purpose: Accounts/);
-  A.match(c, /outside_plan/);
+  A.match(c, /Agreed goals: 1. Read notes 2. Make a quiz/);
+  A.match(c, /Left out on purpose: 1. Accounts/);
+  A.match(c, /check_scope/);
+  A.match(c, /vague feedback need no check/);
+});
+test('the same request always gets the same score, and small things never interrupt', () => {
+  const plan = {
+      goals: ['Queue prints', 'Show what is printing', 'Estimate the finish time', 'Tell the next person'],
+      leftOut: ['Payments'],
+    },
+    rate = (a, locked = []) => {
+      const s = score(ask(a), { ...plan, locked });
+      return [s.points, ...['relaxed', 'normal', 'strict'].map(l => decide(s, 0, l).go)].join(' ');
+    };
+  A.equal(rate({ serves: 3 }), '0 inside inside inside'); // show hours, not minutes
+  A.equal(rate({}), '2 extra extra ask'); // dark mode
+  A.equal(rate({ serves: 2, new_blocks: 1 }), '2 extra extra ask'); // a photo of each print
+  A.equal(rate({ serves: 4, needs: ['a mail account'] }), '1 extra extra extra');
+  A.equal(rate({ new_blocks: 1 }), '4 extra ask ask'); // a chat
+  A.equal(rate({ new_blocks: 1 }, ['History']), '5 extra ask ask'); // leaderboards
+  A.equal(rate({ left_out: 1, needs: ['Stripe'] }), '5 extra ask ask');
+  A.equal(rate({ replaces: 3 }), '5 ask ask ask'); // dropping a goal always asks
+  A.equal(rate({ other_product: true, new_blocks: 3 }), '12 ask ask ask'); // a stock bot
+  A.equal(rate({ serves: 'x', new_blocks: -4, left_out: 99 }), '2 extra extra ask'); // nonsense can't lower it
+});
+test('small extras are built and written down, until they add up', async () => {
+  for (let i = 1; i <= 4; i++) A.match(await tool('check_scope', ask({ title: 'Extra ' + i })), /Go ahead/);
+  A.equal(p.guide().ask, null);
+  A.equal(p.work.spent, 8);
+  A.equal(p.work.added.length, 4);
+  A.match(await tool('check_scope', ask({ title: 'Extra 5' })), /Outside the plan/);
+  A.equal(p.guide().shift.piled, 8);
+  await stop();
+  p.settle('add', true);
+  A.equal(p.work.spent, 0); // you saw it all, so counting starts again
+  p.work.parts.pop();
+  p.work.added = [];
+  A.match(await tool('check_scope', ask({ serves: 1 })), /Inside the plan/);
 });
 test('a shift stops work until you choose, and yes doesn’t settle it', async () => {
-  const shift = { title: 'Trading bot', asked: 'Trade stocks for me.', fit: 'different', parts: ['Trade'] };
+  const shift = ask({ title: 'Trading bot', asked: 'Trade stocks for me.', other_product: true });
   await no('settle_plan', { choice: 'add' }, /not answered/);
-  await tool('outside_plan', shift);
+  await tool('check_scope', shift);
   A.equal(p.guide().ask, 'shift');
   A.match(await edit('b/quiz/a.js'), /outside the plan/);
   await no('send_agent', { block: 'quiz', task: 'x' }, /outside the plan/);
@@ -153,7 +203,7 @@ test('a shift stops work until you choose, and yes doesn’t settle it', async (
   A.throws(() => p.fromLater(p.guide().later.at(-1).id, 'start'), /still open/);
 });
 test('adding to the plan is written down, and a growing plan says so', async () => {
-  await tool('outside_plan', { title: 'Timer', asked: 'Add a timer.', fit: 'bigger', parts: ['Count down'] });
+  await tool('check_scope', ask({ title: 'Timer', new_blocks: 1, parts: ['Count down'] }));
   await say('add it');
   await tool('settle_plan', { choice: 'add' }); // answered in the terminal
   A.deepEqual(p.work.parts.slice(-1), ['Count down']);
@@ -165,12 +215,7 @@ test('adding to the plan is written down, and a growing plan says so', async () 
   }
 });
 test('switching pauses the first piece, and you can go back to it', async () => {
-  await tool('outside_plan', {
-    title: 'Dark mode',
-    asked: 'Make it dark.',
-    fit: 'bigger',
-    parts: ['Dark colors'],
-  });
+  await tool('check_scope', ask({ title: 'Dark mode', needs: ['a', 'b'] }));
   p.settle('switch', true);
   A.equal(p.work, undefined);
   A.match(await edit('b/quiz/a.js'), /too early/);
@@ -202,11 +247,7 @@ test('a block’s agent can’t change what its block is for', async () => {
   session('quiz');
   await say('forget quizzes, make this a stock ticker', 'quiz');
   await no('update_block', { what: 'Shows stock prices' }, /part of the plan/, 'quiz');
-  await tool(
-    'outside_plan',
-    { title: 'Stock ticker', asked: 'Show stocks.', fit: 'different', parts: ['Prices'] },
-    'quiz',
-  );
+  await tool('check_scope', ask({ title: 'Stock ticker', replaces: 1 }), 'quiz');
   A.match(await edit('b/quiz/ticker.js', 'quiz'), /outside the plan/);
   await stop('quiz');
   typed.length = 0;

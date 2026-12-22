@@ -205,7 +205,7 @@ const wait = ms => page.waitForTimeout(ms),
     await has('.res.ok');
   });
   await step('a request outside the plan becomes your choice, not work', async () => {
-    await type('also send a text to my neighbour');
+    await type('also send a text to my neighbor');
     await has('#sheet >> text=This would add');
     await idle();
     if (shots) await page.screenshot({ path: path.join(shots, 'bigger.png') });
@@ -229,7 +229,7 @@ const wait = ms => page.waitForTimeout(ms),
     const t = await page.innerText('.changes');
     assert.match(t, /Add a rain gauge/);
     assert.match(t, /Weather station/);
-    assert.match(t, /Saved for later\s+Tell the neighbour/);
+    assert.match(t, /Saved for later\s+Tell the neighbor/);
     await wait(slow * 900);
     await tab('Map');
     await wait(400);

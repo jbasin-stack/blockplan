@@ -8,7 +8,8 @@ const { fail, slug, writeAtomic, inside } = require('./util');
 const { cleanMap, withPins, owns, TYPES, STATES, OPS, LOCAL } = require('./map');
 const { findClaude, command } = require('./claude');
 const { runTest, commands, reach } = require('./rig');
-const { AgentProject } = require('./agents');
+const { Project } = require('./project');
+const { score, decide, LIMITS } = require('./scope');
 
 const COMMON = `Blockplan is a desktop IDE. The project is a map of blocks. Each block does one job, owns its own files, and passes data to other blocks through typed pins. The user watches the map while you work.
 
@@ -25,14 +26,14 @@ The project keeps growing, so work comes in pieces: the first version, then a ne
 
 1. Say it back. Ask only the questions whose answers would change the design, with AskUserQuestion. Never ask about settings such as saving copies or permissions. Then call start_work: what they want in plain words, what it has to do, what you leave out. The user confirms it on the map or by replying. A "fix" repairs one or two existing blocks, adds nothing new, and needs no confirmation.
    If the request is vague, ask at most three questions, then pick a small first version yourself: list what you assumed, keep it to seven goals or fewer, and put the rest in later as pieces of their own.
-   Stay on what was agreed. Compare every message with it. A correction or a detail inside the plan is fine. Anything the plan doesn't cover, even when it is phrased as a small extra, goes through outside_plan before you build or research it: "bigger" for more of the same project, "different" for another product or goal. Don't argue and don't decide for the user. They choose on the map.
+   Stay on what was agreed. When the user asks for something new to exist, answer check_scope's questions before you research or build it. It counts the points and says whether to go ahead, so don't judge it yourself and don't pad or shave the answers. These are not requests for something new, so never check them: corrections, details of an agreed goal, questions, praise, complaints, and vague feedback such as "make it nicer" or "this feels off". For vague feedback, improve what the current work already covers, or ask one short question.
 2. Look first. Before you add blocks, search the web for real, maintained projects that solve the same kind of problem, open their code or docs, and see how it is divided: what each part owns, how the parts talk, what people regret. Record what you will borrow with save_similar. Prefer boring, proven structure to something clever.
 3. Lay it out. Draw the first version with propose_layout. After that, propose_change shows new, moved and removed blocks on the existing map. If two blocks always change together, make them one. The user approves it. A change inside existing blocks needs no layout.
 4. Build. Give each block to its own agent with send_agent, and give the hard or risky ones a stronger model and more thinking. Independent blocks can run at the same time. The user can open any block's agent and talk to it directly, so its instructions may change: read what it reports. Then call wait_for_agents. Do small things yourself.
 5. Test. Suggest two or three cases that matter: a normal one, an awkward one, and one that would catch the failure the user fears most. Save them with set_tests. The user can ask for any other test at any time, also when no work is open: write exactly what they describe. Never change what a test expects just to make it pass. A test puts real data on one pin and passes each block's real output along the wires. Results are never sent to you: when the user asks, use read_test_log. Then call finish_work.`;
 const builder = b => `You are the agent for one block, "${b.name}", in Blockplan. ${COMMON}
 
-You own only this block and its files. Its job: ${b.what} The lead agent sends you work, and the user can also talk to you here. If the job needs a change in another block, don't make it: say so with report. If the user asks for something outside this block's job, call outside_plan before you build it. Keep the block's state, preview, run and note current with update_block. When you are done, or stuck, call report with one or two plain sentences.`;
+You own only this block and its files. Its job: ${b.what} The lead agent sends you work, and the user can also talk to you here. If the job needs a change in another block, don't make it: say so with report. If the user asks this block to do something new that isn't its job, answer check_scope's questions before you build it. Corrections, questions and vague feedback about its job need no check. Keep the block's state, preview, run and note current with update_block. When you are done, or stuck, call report with one or two plain sentences.`;
 
 const S = { type: 'string' },
   list = items => ({ type: 'array', items }),
@@ -138,17 +139,43 @@ const TOOLS = {
     'Close this piece of work, once its blocks are built and its tests pass.',
     obj({ summary: S }),
   ],
-  outside_plan: [
-    'The user asked for something the agreed plan does not cover. Shows them the choice: save it for later, add it, or switch to it.',
+  check_scope: [
+    'Before building something new the user asked for: answer these questions of fact. Blockplan counts the points and answers "go ahead", or shows the user the choice.',
     obj(
       {
         title: { ...S, description: 'Two to five words' },
         asked: { ...S, description: 'What they asked for, in one or two plain sentences' },
-        fit: { enum: ['bigger', 'different'], description: 'different: another product or goal' },
         parts: { ...list(S), description: 'What it would add to the plan' },
+        serves: {
+          type: 'integer',
+          description:
+            "Number of the agreed goal it is part of, 0 if none. For a block's own agent: 1 if it is that block's job, 0 if not.",
+        },
+        left_out: { type: 'integer', description: 'Number of the left-out item it brings back, 0 if none' },
+        replaces: {
+          type: 'integer',
+          description: 'Number of the agreed goal it drops or contradicts, 0 if none',
+        },
+        new_blocks: { type: 'integer', description: 'How many new blocks it needs' },
         blocks: { ...list(S), description: 'Existing blocks it would change' },
+        needs: { ...list(S), description: 'New hardware, accounts or paid services it needs' },
+        other_product: {
+          type: 'boolean',
+          description: 'It would be a different product, for a different goal',
+        },
       },
-      ['title', 'asked', 'fit', 'parts'],
+      [
+        'title',
+        'asked',
+        'parts',
+        'serves',
+        'left_out',
+        'replaces',
+        'new_blocks',
+        'blocks',
+        'needs',
+        'other_product',
+      ],
     ),
   ],
   settle_plan: [
@@ -219,10 +246,10 @@ const FREE = [
     'show_page',
     'look',
     'finish_work',
-    'outside_plan',
+    'check_scope',
     'settle_plan',
   ],
-  BUILDER = ['status', 'update_block', 'report', 'outside_plan', 'read_test_log', 'show_page', 'look'];
+  BUILDER = ['status', 'update_block', 'report', 'check_scope', 'read_test_log', 'show_page', 'look'];
 // Approval by typing counts only when the whole message is approval. "ok scrap this" is not.
 const OK =
     /\b(y|yes|yep|yeah|yup|ok|okay|sure|approved?|confirm(ed)?|correct|exactly|perfect|great|good|right|lgtm|go( ahead)?|do it|build it|ship it)\b/i,
@@ -237,7 +264,7 @@ const OK =
       .replace(FILLER, '')
       .replace(/[\s.,!'\p{Emoji_Presentation}👍]/gu, '');
 
-class LeadProject extends AgentProject {
+class LeadProject extends Project {
   constructor(...a) {
     super(...a);
     this.sess = {}; // running Claude Code sessions: "lead", or a block's id
@@ -302,6 +329,7 @@ class LeadProject extends AgentProject {
       ),
       found: !!findClaude(this.eng.claude),
       max: this.max,
+      strict: LIMITS[this.saved.strict] ? this.saved.strict : 'normal',
       cut: this.saved.cut,
       run: this.lastRun || null,
       allow: this.allow || [],
@@ -410,7 +438,8 @@ class LeadProject extends AgentProject {
     } else if (choice === 'add') {
       if (w) {
         w.parts = [...w.parts, ...x.parts];
-        w.added = [...(w.added || []), { title: x.title, parts: x.parts, at: Date.now() }];
+        w.added = [...(w.added || []), { title: x.title, points: x.points, at: Date.now() }];
+        w.spent = 0; // you just looked at the whole plan, so small extras start from zero
         w.scope = [...new Set([...(w.scope || []), ...x.blocks, ...(x.from === 'lead' ? [] : [x.from])])];
         say = `Add "${x.title}" to "${w.title}". If it needs new blocks, show them with propose_change first.`;
       } else say = `Yes, do "${x.title}" in this project. Start it with start_work.`;
@@ -457,7 +486,7 @@ class LeadProject extends AgentProject {
     return !w || w.kind === 'new' || (w.scope || []).includes(id);
   }
   outside(b) {
-    return `${b.name} isn't part of "${this.work.title}", so it stays as it is. If the user asked for this, or the work can't be done without it, call outside_plan and name the block.`;
+    return `${b.name} isn't part of "${this.work.title}", so it stays as it is. If the user asked for this, or the work can't be done without it, call check_scope and name the block.`;
   }
   dropWork() {
     const w = this.work;
@@ -693,10 +722,11 @@ class LeadProject extends AgentProject {
       const w = this.work,
         at = this.saved.shift && who === this.saved.shift.from;
       if (at) this.saved.shift.answered = true;
-      if (who === 'lead' && w && !this.saved.shift)
-        more += ` What was agreed: ${w.parts.join('; ')}.${w.leave_out.length ? ` Left out on purpose: ${w.leave_out.join('; ')}.` : ''} If this message asks for anything else, call outside_plan first.`;
+      const nr = l => l.map((x, i) => `${i + 1}. ${x}`).join(' ');
+      if (who === 'lead' && w?.state === 'open' && !this.saved.shift)
+        more += ` Agreed goals: ${nr(w.parts)}${w.leave_out.length ? ` Left out on purpose: ${nr(w.leave_out)}` : ''} If this message asks for something new to exist, answer check_scope first. Corrections, questions and vague feedback need no check.`;
       else if (who === 'lead' && !this.blank && !w && this.map.goal)
-        more += ` This project is for: ${this.map.goal} If this message is about a different product, call outside_plan first.`;
+        more += ` Agreed goals: 1. ${this.map.goal} If this message is about something that doesn't serve it, answer check_scope first.`;
       else if (who !== 'lead') more += ` Its job: ${this.block(who).what}`;
       return say({ additionalContext: 'Blockplan: ' + this.hint(who) + more });
     }
@@ -886,7 +916,7 @@ class LeadProject extends AgentProject {
         delete a.files;
         if (a.what)
           throw fail(
-            'What this block is for is part of the plan. If the user wants it to do something else, call outside_plan.',
+            'What this block is for is part of the plan. If the user wants it to do something else, call check_scope.',
           );
       }
     }
@@ -911,7 +941,7 @@ class LeadProject extends AgentProject {
       if (this.saved.shift) throw fail(this.hint());
       if (w && w.state !== 'confirm' && !(w.kind === 'fix' && a.kind === 'change'))
         throw fail(
-          `"${w.title}" is still open. If the user wants something else now, call outside_plan. Otherwise finish it with finish_work.`,
+          `"${w.title}" is still open. If the user wants something else now, call check_scope. Otherwise finish it with finish_work.`,
         );
       if (String(a.problem || '').length < 30) throw fail('Say it in a few full sentences.');
       if (this.blank && a.kind !== 'new')
@@ -1117,21 +1147,49 @@ class LeadProject extends AgentProject {
         `Closed. It is in the list of changes. ${this.saved.later.length ? `Saved for later: ${this.saved.later.map(x => x.title).join(', ')}. ` : ''}Ask the user what comes next.`,
       );
     }
-    if (name === 'outside_plan') {
+    if (name === 'check_scope') {
       if (this.saved.shift) throw fail(this.hint());
       if (this.blank && !w)
         throw fail('Nothing is agreed yet, so nothing is outside it. Say it back with start_work.');
+      if (w?.state === 'confirm')
+        throw fail('The plan is still waiting for the user. Correct it with start_work instead.');
+      const own = who === 'lead' ? null : this.block(who),
+        blocks = (a.blocks || []).map(slug).filter(i => this.map.blocks.some(b => b.id === i)),
+        s = score(a, {
+          goals: own ? [own.what] : w ? w.parts : [this.map.goal],
+          leftOut: w?.leave_out,
+          locked: blocks
+            .filter(i => i !== who && (own || (w && !this.inScope(i))))
+            .map(i => this.block(i).name),
+        }),
+        d = decide(s, w?.spent || 0, this.saved.strict),
+        sum = `${s.points} of ${d.limit} points${s.why.length ? ` (${s.why.map(x => `${x.text} +${x.n}`).join('; ')})` : ''}.`;
+      if (d.go === 'inside') return text(`Inside the plan. Go ahead.`);
+      if (d.go === 'extra') {
+        if (w) {
+          w.spent = (w.spent || 0) + s.points;
+          w.scope = [...new Set([...(w.scope || []), ...blocks])];
+          (w.added ||= []).push({ title: String(a.title).slice(0, 60), points: s.points, at: Date.now() });
+          this.tellGuide();
+        }
+        return text(
+          `A small extra: ${sum} Go ahead${w ? '' : ' with start_work'}. ${+a.new_blocks > 0 ? 'Show the new block with propose_change first. ' : ''}Don't interrupt the user about it.`,
+        );
+      }
       this.saved.shift = {
         title: String(a.title).slice(0, 60),
         asked: String(a.asked).slice(0, 600),
-        fit: a.fit === 'different' ? 'different' : 'bigger',
+        fit: a.other_product ? 'different' : 'bigger',
         parts: (a.parts || []).slice(0, 7),
-        blocks: (a.blocks || []).map(slug).filter(i => this.map.blocks.some(b => b.id === i)),
+        blocks,
         from: who,
+        ...s,
+        limit: d.limit,
+        piled: d.piled || 0,
       };
       this.tellGuide();
       return text(
-        'The user sees the choice on the map. Say in one sentence why it is outside the plan, then stop and wait.',
+        `Outside the plan: ${sum} The user sees the choice on the map. Say so in one sentence, then stop and wait.`,
       );
     }
     if (name === 'settle_plan') {

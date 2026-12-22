@@ -10,8 +10,7 @@ const http = require('http'),
 const { real, fail, inside, writeAtomic } = require('./util');
 const { findClaude } = require('./claude');
 const { LeadProject } = require('./lead');
-const UI = path.join(__dirname, '..', 'ui'),
-  EXAMPLE = path.join(__dirname, '..', 'examples', 'plant-monitor');
+const UI = path.join(__dirname, '..', 'ui');
 const TYPES = {
   html: 'text/html; charset=utf-8',
   htm: 'text/html; charset=utf-8',
@@ -67,7 +66,7 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
     if (!p) {
       p = await new LeadProject(root, eng).open();
       eng.projects.set(p.id, p);
-    } else await p.gitInfo();
+    }
     recents = [{ root, name: path.basename(root) }, ...recents.filter(r => r.root !== root)].slice(0, 12);
     await writeAtomic(recentFile, JSON.stringify(recents));
     return p;
@@ -112,7 +111,7 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         if (!p || q.method !== 'GET' || !same(s[1], p.key)) return send(403, { error: 'No.' });
         const rel = s.slice(4).join('/');
         if (/(^|\/)\.env/.test(rel)) return send(403, { error: 'No.' });
-        const f = inside(p.base(s[3]), rel),
+        const f = inside(p.root, rel),
           st = await fsp.stat(f);
         if (!st.isFile()) return send(404, { error: 'No file.' });
         const mark = u.searchParams.has('mark') && /\.html?$/i.test(f);
@@ -183,23 +182,15 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         eng.clients.add(r);
         return q.on('close', () => eng.clients.delete(r));
       }
-      if (s[1] === 'state') return send(200, { recents: await there(recents), example: EXAMPLE });
+      if (s[1] === 'state') return send(200, { recents: await there(recents) });
       if (s[1] === 'claude') return send(200, { found: !!findClaude(eng.claude) });
       if (s[1] === 'open' && post) return send(200, (await open(body.root)).snapshot());
-      if (s[1] === 'example' && post) {
-        const to = path.join(eng.data, 'examples', 'plant-monitor');
-        if (!fs.existsSync(to)) await fsp.cp(EXAMPLE, to, { recursive: true });
-        const p = await open(to);
-        if (!p.gitOk) await p.setupGit();
-        p.trust();
-        return send(200, p.snapshot());
-      }
       const p = eng.projects.get(s[2]);
       if (s[1] !== 'p' || !p) return send(404, { error: 'That project is not open.' });
-      const [, , , what, id, act] = s;
+      const [, , , what] = s;
       if (what === 'files') return send(200, { files: await p.files() });
       if (what === 'file' && !post) {
-        const f = inside(p.base(u.searchParams.get('where')), u.searchParams.get('path')),
+        const f = inside(p.root, u.searchParams.get('path')),
           st = await fsp.stat(f).catch(() => {
             throw fail('That file does not exist yet.', 404);
           });
@@ -209,16 +200,14 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         return send(200, { text: b.toString('utf8'), time: st.mtimeMs });
       }
       if (what === 'file' && post) {
-        const f = inside(p.base(body.where), body.path),
+        const f = inside(p.root, body.path),
           now = p.mtime(f);
         if (body.time !== undefined && now && Math.abs(now - body.time) > 1)
           throw fail('This file changed on disk since you opened it.', 409);
         await fsp.mkdir(path.dirname(f), { recursive: true });
         await fsp.writeFile(f, String(body.text));
-        if (body.where && body.where !== 'main') p.count(body.where);
         return send(200, { time: p.mtime(f) });
       }
-      if (what === 'grep') return send(200, { hits: await p.grep(u.searchParams.get('q')) });
       if (what === 'ui' && post) {
         p.saved.ui = { x: +body.x || 0, y: +body.y || 0, k: Math.max(0.12, Math.min(4, +body.k || 1)) };
         writeAtomic(p.store, JSON.stringify(p.saved)).catch(() => {});
@@ -265,7 +254,8 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         return send(200, {});
       }
       if (what === 'max' && post) {
-        p.saved.maxAgents = +body.n;
+        if (body.n) p.saved.maxAgents = +body.n;
+        if (body.strict) p.saved.strict = String(body.strict);
         p.tellGuide();
         return send(200, {});
       }
@@ -278,41 +268,11 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         await p.shareMap(!!body.on);
         return send(200, {});
       }
-      if (what === 'trust' && post) {
-        p.trust();
-        return send(200, {});
-      }
-      if (what === 'propose' && post) {
-        if (!body.stop) return send(200, await p.propose());
-        p.stopDrawing?.();
-        return send(200, {});
-      }
-      if (what === 'git' && post) {
-        await p.setupGit();
-        return send(200, { ok: p.gitOk, why: p.gitWhy, branch: p.branch });
-      }
-      if (what === 'block') {
-        if (act === 'changes') return send(200, await p.changes(id));
-        if (post) {
-          let o = {};
-          if (act === 'send') o = await p.send(id, body.text, body);
-          else if (act === 'answer') p.answer(id, body);
-          else if (act === 'undo') await p.undo(id, String(body.sha));
-          else if (act === 'stop') p.stop(id);
-          else if (act === 'approve') await p.approve(id, body.outsideOk);
-          else if (act === 'discard') await p.discard(id);
-          else if (act === 'check') o = await p.check(id, true);
-          else return send(404, { error: 'Unknown.' });
-          return send(200, o || {});
-        }
-      }
       send(404, { error: 'Unknown.' });
     } catch (e) {
       if (r.headersSent) return r.end();
       send(typeof e.code === 'number' ? e.code : e.code === 'ENOENT' ? 404 : 500, {
         error: e.code === 'ENOENT' ? 'That file does not exist.' : e.message,
-        outside: e.outside,
-        trust: e.trust,
       });
     }
   });
@@ -324,14 +284,12 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
         folder: id => eng.projects.get(id)?.root,
         busy: () =>
           [...eng.projects.values()].reduce(
-            (n, p) => n + Object.keys(p.procs).length + Object.values(p.sess).filter(x => x.busy).length,
+            (n, p) => n + Object.values(p.sess).filter(x => x.busy).length,
             0,
           ),
         close: () => {
           clearInterval(tick);
-          for (const p of eng.projects.values()) for (const i in p.procs) p.stop(i);
           for (const p of eng.projects.values()) {
-            p.stopDrawing?.();
             p.stopLead();
           }
           for (const c of eng.clients) c.end();
