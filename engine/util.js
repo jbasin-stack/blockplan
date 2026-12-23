@@ -60,4 +60,32 @@ const killTree = p => {
     }
 };
 
-module.exports = { WIN, real, fail, slug, run, inside, writeAtomic, killTree };
+// Ends a terminal and everything started in it, and says when it is gone.
+const stopPty = p =>
+  new Promise(done => {
+    if (!p?.pid) return done(p?.kill?.());
+    p.onExit(() => done());
+    setTimeout(done, 3000);
+    const kill = () => {
+      try {
+        p.kill();
+      } catch {}
+    };
+    if (!WIN) return kill();
+    // node-pty would start a second copy of Blockplan just to look up what runs in this terminal. taskkill
+    // ends the whole tree without one.
+    if (p._agent) p._agent._getConsoleProcessList = async () => [];
+    execFile('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }, kill);
+  });
+
+module.exports = {
+  stopPty,
+  WIN,
+  real,
+  fail,
+  slug,
+  run,
+  inside,
+  writeAtomic,
+  killTree,
+};

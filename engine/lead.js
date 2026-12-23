@@ -4,7 +4,7 @@
 const crypto = require('crypto'),
   fs = require('fs'),
   path = require('path');
-const { fail, slug, writeAtomic, inside } = require('./util');
+const { fail, slug, writeAtomic, inside, stopPty } = require('./util');
 const { cleanMap, withPins, owns, TYPES, STATES, OPS, LOCAL } = require('./map');
 const { findClaude, command } = require('./claude');
 const { runTest, commands, reach } = require('./rig');
@@ -644,9 +644,7 @@ class LeadProject extends Project {
   stopSession(who) {
     const s = this.sess[who];
     delete this.sess[who];
-    try {
-      s?.pty.kill();
-    } catch {}
+    if (s) stopPty(s.pty);
     this.tellGuide();
   }
   // Finished agents keep their conversation on disk, so the oldest idle ones can close to save memory.
@@ -657,13 +655,9 @@ class LeadProject extends Project {
     for (const [id] of idle.slice(0, Math.max(0, idle.length - 3))) this.stopSession(id);
   }
   stopLead() {
-    for (const id in this.sess) {
-      const s = this.sess[id];
-      delete this.sess[id];
-      try {
-        s.pty.kill();
-      } catch {}
-    }
+    const all = Object.values(this.sess);
+    for (const id in this.sess) delete this.sess[id];
+    return Promise.all(all.map(s => stopPty(s.pty)));
   }
 
   // ---- hooks: what Claude Code is about to do, and whether the structure allows it

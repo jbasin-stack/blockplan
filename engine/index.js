@@ -289,11 +289,10 @@ function start({ data, claude, port = 0, onNeed, look } = {}) {
           ),
         close: () => {
           clearInterval(tick);
-          for (const p of eng.projects.values()) {
-            p.stopLead();
-          }
+          const gone = Promise.all([...eng.projects.values()].map(p => p.stopLead()));
           for (const c of eng.clients) c.end();
           server.close();
+          return gone;
         },
       }),
     ),

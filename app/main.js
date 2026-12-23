@@ -51,14 +51,16 @@ const look = async (url, width, height) => {
   }
 };
 const addShortcuts = () => {
-  const icon = path.join(__dirname, 'icons', 'icon.ico'),
+  // The path that stays the same from one version to the next.
+  const exe = process.env.BLOCKPLAN_EXE || process.execPath;
+  const icon = path.join(path.dirname(exe), 'resources', 'app', 'app', 'icons', 'icon.ico'),
     made = [
       app.getPath('desktop'),
       path.join(app.getPath('appData'), 'Microsoft/Windows/Start Menu/Programs'),
     ].map(d =>
       shell.writeShortcutLink(path.join(d, 'Blockplan.lnk'), 'create', {
-        target: process.execPath,
-        cwd: path.dirname(process.execPath),
+        target: exe,
+        cwd: path.dirname(exe),
         description: 'A map of everything you are building',
         icon,
         iconIndex: 0,
@@ -238,7 +240,14 @@ app.whenReady().then(async () => {
   });
   win.loadURL(eng.url);
 });
-app.on('window-all-closed', () => {
-  if (eng) eng.close();
-  app.quit();
+app.on('window-all-closed', () => app.quit());
+// Everything Blockplan started ends before Blockplan does, so nothing stays behind. Five seconds at most.
+let leaving = false;
+app.on('will-quit', async e => {
+  if (!eng) return;
+  e.preventDefault();
+  if (leaving) return;
+  leaving = true;
+  await Promise.race([eng.close(), new Promise(r => setTimeout(r, 5000))]).catch(() => {});
+  app.exit(0);
 });

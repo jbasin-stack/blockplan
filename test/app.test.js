@@ -3,6 +3,7 @@
 // Linux without a screen: xvfb-run npm run test:app
 const { _electron } = require('playwright');
 const assert = require('assert');
+const { execFileSync } = require('child_process');
 const fs = require('fs'),
   os = require('os'),
   path = require('path');
@@ -19,7 +20,7 @@ let app,
 const step = async (name, fn) => {
   try {
     await fn();
-    if (shots) await page.screenshot({ path: path.join(shots, `${passed}.png`) });
+    if (shots && !page.isClosed()) await page.screenshot({ path: path.join(shots, `${passed}.png`) });
     passed++;
     console.log('ok   ' + name);
   } catch (e) {
@@ -320,8 +321,31 @@ const wait = ms => page.waitForTimeout(ms),
   });
   assert.deepEqual(errors, []);
   assert.deepEqual(fs.readdirSync(project).sort(), ['blocks', 'data']); // nothing of Blockplan's in your folder
-  await app.close();
+  await step('closing the window ends everything it started', async () => {
+    // Every process of this run has the test folder somewhere in its command line.
+    const left = () => {
+      const o =
+        process.platform === 'win32'
+          ? execFileSync('powershell', [
+              '-NoProfile',
+              '-Command',
+              'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }',
+            ])
+          : execFileSync('ps', ['-axww', '-o', 'pid=,args=']);
+      return String(o)
+        .split('\n')
+        .filter(l => l.includes(path.basename(T)));
+    };
+    assert.ok(left().length > 1);
+    const closed = new Promise(r => app.process().once('exit', r));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()).catch(() => {});
+    await Promise.race([closed, new Promise((_, no) => setTimeout(no, 15000, new Error('did not close')))]);
+    let l;
+    for (let i = 0; i < 20 && (l = left()).length; i++) await new Promise(r => setTimeout(r, 500));
+    assert.deepEqual(l, []);
+  });
   console.log(`${passed} passed`);
+  process.exit(0);
 })().catch(async e => {
   console.log(e.message.slice(0, 900), errors, T);
   await app?.close().catch(() => {});

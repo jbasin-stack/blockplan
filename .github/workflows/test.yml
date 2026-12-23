@@ -35,5 +35,32 @@ jobs:
           if (-not (Test-Path $l.TargetPath)) { throw "The shortcut points nowhere: $($l.TargetPath)" }
           $env:BLOCKPLAN_APP = $l.TargetPath
           npm run test:app
+      # an update has to work while the version before it is still running
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Blockplan.lnk")
+          Start-Process $l.TargetPath
+          Start-Sleep 8
+          if (-not (Get-Process Blockplan)) { throw 'It did not start' }
+          npm run install-app
+          if ($LASTEXITCODE) { throw 'Could not update while running' }
+          $v = "$env:LOCALAPPDATA\Programs\Blockplan\versions"
+          if ((Get-ChildItem $v).Count -ne 2) { throw "Expected both versions: $(Get-ChildItem $v)" }
+          Get-Process Blockplan | Stop-Process -Force
+          Start-Sleep 3
+          npm run install-app
+          if ((Get-ChildItem $v).Count -ne 1) { throw "Old versions stayed: $(Get-ChildItem $v)" }
+          if (-not (Test-Path $l.TargetPath)) { throw 'The shortcut broke' }
+          # everything in one folder, in a path with spaces
+          $d = 'C:\claude code projects\projects\BlockPlan'
+          New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
+          Copy-Item -Recurse . $d
+          Set-Location $d
+          npm run install-app -- --here
+          $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Blockplan.lnk")
+          if ($l.TargetPath -ne "$d\installed\current\Blockplan.exe") { throw "Wrong shortcut: $($l.TargetPath)" }
+          $env:BLOCKPLAN_APP = $l.TargetPath
+          npm run test:app
       - if: runner.os == 'macOS'
         run: BLOCKPLAN_APP="$HOME/Applications/Blockplan.app/Contents/MacOS/Blockplan" npm run test:app

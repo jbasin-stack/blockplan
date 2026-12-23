@@ -113,7 +113,9 @@ On Windows this adds Blockplan to the desktop and the Start menu, on macOS to yo
 
 The installer starts Blockplan once to add the shortcuts. That start can be slow while your antivirus checks it. If later ones are slow too, `startup.log` in the app's data folder (`%APPDATA%\Blockplan` on Windows) shows where the time went.
 
-To update later, close Blockplan and run `git pull`, `npm install` and `npm run install-app`. To run it without installing, use `npm start`.
+To update later, run `git pull`, `npm install` and `npm run install-app`, then open Blockplan again. On Windows each version gets its own folder, and old ones are removed once nothing uses them. To run it without installing, use `npm start`.
+
+To keep the app and the code in one folder, install with `npm run install-app -- --here`. The app goes in `installed`, and later installs remember that.
 
 ## How it works
 

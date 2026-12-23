@@ -1,7 +1,7 @@
 {
   "name": "blockplan",
   "productName": "Blockplan",
-  "version": "0.3.0-beta.3",
+  "version": "0.3.0-beta.4",
   "description": "An IDE that keeps Claude Code on a plan you agreed to, drawn as a live map.",
   "license": "MIT",
   "author": "jbasin-stack",

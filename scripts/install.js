@@ -7,28 +7,16 @@ const fs = require('fs'),
   path = require('path');
 const root = path.join(__dirname, '..'),
   home = os.homedir(),
-  given = process.env.BLOCKPLAN_INSTALL_DIR,
+  // --here keeps the installed app inside this folder, next to the code. Later installs remember that.
+  inside = path.join(root, 'installed'),
+  given =
+    process.env.BLOCKPLAN_INSTALL_DIR ||
+    (process.argv.includes('--here') || fs.existsSync(inside) ? inside : ''),
   built = path.join(root, 'dist', `Blockplan-${process.platform}-${process.arch}`);
 
 const stop = m => {
   console.error('\n' + m);
   process.exit(1);
-};
-// On Windows a program that already ended can stay listed and keep its folder locked until a restart.
-const stuck = () => {
-  if (process.platform !== 'win32') return 'Blockplan is open. Close it, then run this again.';
-  const r = spawnSync(
-    'powershell',
-    [
-      '-NoProfile',
-      '-Command',
-      '@(Get-Process Blockplan -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }).Count',
-    ],
-    { encoding: 'utf8' },
-  );
-  return r.status === 0 && r.stdout.trim() === '0'
-    ? 'Blockplan has no window open, but Windows still holds its folder. Restart the computer (Restart, not Shut down), then run this again before opening Blockplan.'
-    : 'Blockplan is open. Close it, then run this again.';
 };
 const swap = (from, to) => {
   // Move the old one aside first, so a failed copy never leaves half an app.
@@ -38,7 +26,7 @@ const swap = (from, to) => {
     try {
       fs.renameSync(to, old);
     } catch {
-      stop(stuck());
+      stop('Blockplan is open. Close it, then run this again.');
     }
   fs.mkdirSync(path.dirname(to), { recursive: true });
   try {
@@ -85,15 +73,51 @@ if (process.platform === 'darwin') {
 }
 
 if (process.platform === 'win32') {
-  const to = given || path.join(process.env.LOCALAPPDATA, 'Programs', 'Blockplan'),
-    exe = path.join(to, 'Blockplan.exe');
-  swap(built, to);
+  // Windows locks the folder of a running program, and sometimes of one that already ended. So each install
+  // gets a folder of its own, and "current" points to the newest. The shortcuts go through "current".
+  const home_ = given || path.join(process.env.LOCALAPPDATA, 'Programs', 'Blockplan'),
+    versions = path.join(home_, 'versions'),
+    name = `${require('../package.json').version}-${Date.now().toString(36)}`,
+    to = path.join(versions, name),
+    current = path.join(home_, 'current');
+  fs.mkdirSync(versions, { recursive: true });
+  try {
+    fs.cpSync(built, to, { recursive: true, verbatimSymlinks: true });
+  } catch (e) {
+    fs.rmSync(to, { recursive: true, force: true });
+    stop(`Blockplan could not be copied: ${e.message}`);
+  }
+  if (fs.lstatSync(current, { throwIfNoEntry: false })) fs.unlinkSync(current); // only the link, not what it points to
+  fs.symlinkSync(to, current, 'junction');
   console.log('Adding shortcuts. This first start is the slow one: your antivirus checks the app now.');
   const began = Date.now(),
-    r = spawnSync(exe, ['--add-shortcuts'], { stdio: 'inherit' });
+    exe = path.join(current, 'Blockplan.exe'),
+    r = spawnSync(path.join(to, 'Blockplan.exe'), ['--add-shortcuts'], {
+      stdio: 'inherit',
+      env: { ...process.env, BLOCKPLAN_EXE: exe },
+    });
   if (r.status) stop(`The app is in ${to}, but the shortcuts could not be made. Open Blockplan.exe there.`);
   console.log(`Checked in ${Math.round((Date.now() - began) / 1000)} seconds.`);
+  // Older versions go now if nothing uses them, or with a later install. The rename fails while one is in use.
+  let kept = 0;
+  const clear = f => {
+    try {
+      fs.renameSync(f, f + '.old');
+      fs.rmSync(f + '.old', { recursive: true, force: true });
+    } catch {
+      kept++;
+    }
+  };
+  for (const f of fs.readdirSync(versions)) if (f !== name) clear(path.join(versions, f));
+  // Before 0.3 the program sat directly in this folder.
+  if (!given && fs.existsSync(path.join(home_, 'Blockplan.exe')))
+    for (const f of fs.readdirSync(home_))
+      if (!['versions', 'current'].includes(f)) clear(path.join(home_, f));
   console.log(`\nInstalled in ${to}.\nOpen Blockplan from the desktop or the Start menu.`);
+  if (kept)
+    console.log(
+      'An older version is still in use, so its files stay until a later install. If its window is open, close it to get the new one.',
+    );
 } else if (process.platform === 'darwin') {
   const to = path.join(given || path.join(home, 'Applications'), 'Blockplan.app');
   swap(path.join(built, 'Blockplan.app'), to);

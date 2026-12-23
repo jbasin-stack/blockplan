@@ -8,3 +8,4 @@ __pycache__/
 ui/term.js
 ui/term.css
 ui/elk.js
+installed/
