@@ -127,7 +127,7 @@
   // ---------------------------------------------------------------- top bar and tabs
   function bar() {
     $('#proj').textContent = P?.name || 'Open a project';
-    document.title = P ? `${P.name} – Blockplan` : 'Blockplan';
+    needs();
     const t = (id, name, shut) =>
       el(
         'div.tab',
@@ -385,12 +385,16 @@
   function fit() {
     const r = $('#map').getBoundingClientRect();
     if (!G || !r.width) return;
-    V.k = Math.max(
-      0.2,
-      Math.min(1.1, (r.width - 40) / (G.w + G.pad), (r.height - ($('#gate').hidden ? 84 : 150)) / G.h),
-    );
-    V.x = Math.max(16 + (G.pad / 2) * V.k, (r.width - G.w * V.k) / 2);
-    V.y = Math.max(58, (r.height - ($('#gate').hidden ? 0 : 70) - G.h * V.k) / 2);
+    const only = frame && focused() ? [...frame].map(i => G.at[i]).filter(Boolean) : [],
+      pad = only.length ? 40 : G.pad,
+      x = only.length ? Math.min(...only.map(a => a.x)) : 0,
+      y = only.length ? Math.min(...only.map(a => a.y)) : 0,
+      w = only.length ? Math.max(...only.map(a => a.x + a.w)) - x : G.w,
+      h = only.length ? Math.max(...only.map(a => a.y + a.h)) - y : G.h,
+      low = $('#gate').hidden ? 0 : 70;
+    V.k = Math.max(0.2, Math.min(1.1, (r.width - 40) / (w + pad), (r.height - 84 - low) / h));
+    V.x = Math.max(16 + (pad / 2) * V.k, (r.width - w * V.k) / 2) - x * V.k;
+    V.y = Math.max(58, (r.height - low - h * V.k) / 2) - y * V.k;
     place();
   }
   // Right-angled wires with rounded corners.
@@ -417,6 +421,35 @@
     }
     return t;
   }
+  // ---- focus: the blocks this work changes, and what they are wired to. The rest fades but stays in place.
+  let frame = null, // what the view was framed on, so it doesn't jump each time a block is done
+    framed = '';
+  function focus() {
+    const w = P?.guide.work,
+      m = map();
+    if (!w || w.state !== 'open' || !m.blocks.length) return null;
+    const core = new Set(
+      w.kind === 'new'
+        ? m.blocks
+            .filter(b => b.state !== 'built' || agent(b.id).busy || agent(b.id).needs || isNew(b.id))
+            .map(b => b.id)
+        : [...(w.scope || []), ...w.blocks, ...(draft() ? P.guide.adds : [])],
+    );
+    const ids = new Set(core);
+    for (const l of m.links) {
+      if (core.has(l.from)) ids.add(l.to);
+      if (core.has(l.to)) ids.add(l.from);
+    }
+    const here = m.blocks.filter(b => ids.has(b.id)).length;
+    return here && here < m.blocks.length ? ids : null;
+  }
+  // On by itself once a map is big enough to need it, until you choose.
+  const focused = () => (keep.get('focus') ?? map().blocks.length >= 8) && focus();
+  const setFocus = on => {
+    keep.set('focus', on);
+    framed = '';
+    draw();
+  };
   let drawing = 0;
   async function draw() {
     if (tab !== 'map' || !$('#map')) return;
@@ -437,6 +470,14 @@
     const g = await Layout(m, box.width, box.height);
     if (me !== drawing) return;
     G = g;
+    const F = focused(),
+      key = F ? P.guide.work.id : '';
+    if (key !== framed) {
+      framed = key;
+      frame = F;
+      moved = false;
+    }
+    const dim = (...ids) => (F && !ids.every(i => F.has(i)) ? ' dim' : '');
     const N = $('#nodes'),
       had = new Map([...N.children].map(n => [n.dataset.id, n])),
       T = trace(),
@@ -449,13 +490,22 @@
         if (!o) n.classList.add('new');
         out.push(n);
       };
-    for (const s of g.secs) put('s:' + s.id, el('section.area', {}, el('span', {}, s.name)));
+    for (const s of g.secs)
+      put(
+        's:' + s.id,
+        el(
+          'section.area',
+          { class: 'area' + (F && !m.blocks.some(b => b.group === s.id && F.has(b.id)) ? ' dim' : '') },
+          el('span', {}, s.name),
+        ),
+      );
     for (const b of m.blocks) {
       const n = card(b, T.b[b.id]),
         o = had.get(b.id)?.querySelector('.pic'),
         c = n.querySelector('.pic');
       if (o && c && o.dataset.v === c.dataset.v && had.get(b.id).dataset.f === b.preview) c.replaceWith(o); // don't reload a page that didn't change
       n.dataset.f = b.preview;
+      n.className += dim(b.id);
       put(b.id, n);
     }
     const tn = {};
@@ -469,7 +519,7 @@
           el(
             'button.tag',
             {
-              class: 'tag ' + (side ? 'in' : 'out'),
+              class: 'tag ' + (side ? 'in' : 'out') + dim(w.from, w.to),
               style: `left:${x}px;top:${y - i * 20}px`,
               title: 'Jump to the other end',
               onclick: () => center(other),
@@ -500,7 +550,7 @@
             !P.map.links.some(
               k => k.from === l.w.from && k.out === l.w.out && k.to === l.w.to && k.in === l.w.in,
             )),
-        n = sv('g', { class: 'wire' + c + (fresh ? ' fresh' : '') });
+        n = sv('g', { class: 'wire' + c + (fresh ? ' fresh' : '') + dim(l.w.from, l.w.to) });
       n.append(
         sv('path', { d, class: 'hit' }),
         sv('path', { d, class: 'ln' }),
@@ -947,7 +997,70 @@
         },
         w.title,
       ),
+      focus() &&
+        el(
+          'button',
+          {
+            id: 'focus',
+            title: 'Show only what this work changes, and what that is wired to',
+            onclick: () => setFocus(!focused()),
+          },
+          focused() ? `Show all ${map().blocks.length}` : 'Focus',
+        ),
     );
+  }
+  // ---- everything that waits for you, in one place
+  function waiting() {
+    const g = P?.guide;
+    if (!g) return [];
+    const l = [],
+      w = g.work,
+      onMap = () => go('map'),
+      find = id => {
+        go('map');
+        center(id);
+      };
+    if (g.ask === 'work') l.push([`Confirm “${w.title}”`, onMap, 'New work']);
+    if (g.ask === 'layout') l.push(['Approve the layout', onMap, w?.title]);
+    if (g.ask === 'shift') l.push([`Choose what to do with “${g.shift.title}”`, onMap, 'Off the plan']);
+    for (const id in g.agents)
+      if (g.agents[id].needs)
+        l.push([
+          id === 'lead' ? 'The lead needs your OK' : `${B(id)?.name || id} needs your OK`,
+          () => talk(id),
+          g.agents[id].needs,
+        ]);
+    for (const id in g.cut)
+      l.push([
+        id === 'lead' ? 'The lead was cut off' : `${B(id)?.name || id} was cut off`,
+        () => (id === 'lead' ? onMap() : find(id)),
+        { limit: 'Usage limit', closed: 'Blockplan closed' }[g.cut[id]] || '',
+      ]);
+    for (const b of P.drawn ? [] : P.map.blocks)
+      if (b.state === 'needs you' && !g.agents[b.id]?.needs)
+        l.push([`${b.name} needs you`, () => openTab('block', b.id), b.note]);
+    for (const t of P.map.tests || [])
+      if (g.results[t.id] && !g.results[t.id].ok)
+        l.push([
+          `Test failed: ${t.name}`,
+          () => {
+            test = t.id;
+            logOn = true;
+            go('map');
+          },
+        ]);
+    const a = g.agents.lead,
+      busy = Object.values(g.agents).some(x => x.busy);
+    if (!l.length && w && a?.on && !busy)
+      l.push(['The lead is waiting for your answer', () => talk('lead'), w.title]);
+    return l;
+  }
+  function needs() {
+    const l = waiting(),
+      n = $('#needs');
+    n.hidden = !l.length;
+    n.textContent = `Needs you ${l.length}`;
+    document.title = (l.length ? `(${l.length}) ` : '') + (P ? `${P.name} – Blockplan` : 'Blockplan');
   }
   // Everything that was built or changed, newest first.
   function changes(n) {
@@ -1746,6 +1859,11 @@
       for (const id in terms) terms[id].T.options.fontSize = d;
       size(who);
     };
+  $('#needs').onclick = e =>
+    menu(
+      e.currentTarget,
+      waiting().map(([t, f, sub]) => [t, f, null, sub]),
+    );
   $('#proj').onclick = e =>
     menu(e.currentTarget, [
       ['Open a folder', pickFolder],

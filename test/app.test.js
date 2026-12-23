@@ -90,6 +90,10 @@ const wait = ms => page.waitForTimeout(ms),
     await has('#gate:not([hidden])');
     await idle();
     await page.waitForFunction(() => document.querySelectorAll('.card.planned').length === 6);
+    assert.equal(await page.innerText('#needs'), 'Needs you 1');
+    await page.click('#needs');
+    assert.match(await page.innerText('#menu'), /Approve the layout\s+Weather station/);
+    await page.keyboard.press('Enter');
   });
   await step('builds each block with its own agent, side by side', async () => {
     await wait(slow * 1500);
@@ -203,6 +207,18 @@ const wait = ms => page.waitForTimeout(ms),
     await page.click('.tbar >> text=Run');
     await page.click('text=Allow and run');
     await has('.res.ok');
+  });
+  await step('focus shows what this work changes, and nothing moves', async () => {
+    const at = () => page.$$eval('.card', l => l.map(n => n.style.cssText).join());
+    const was = await at();
+    assert.equal(await page.locator('.card.dim').count(), 0); // small maps start with everything
+    await page.click('#focus');
+    await has('.card.dim');
+    assert.equal(await page.locator('[data-id=rain].dim, [data-id=page].dim').count(), 0);
+    assert.equal(await at(), was);
+    if (shots) await page.screenshot({ path: path.join(shots, 'focus.png') });
+    await page.click('#focus');
+    await page.waitForFunction(() => !document.querySelector('.card.dim'));
   });
   await step('a request outside the plan becomes your choice, not work', async () => {
     await type('also send a text to my neighbor');

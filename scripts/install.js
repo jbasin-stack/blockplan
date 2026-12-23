@@ -14,6 +14,22 @@ const stop = m => {
   console.error('\n' + m);
   process.exit(1);
 };
+// On Windows a program that already ended can stay listed and keep its folder locked until a restart.
+const stuck = () => {
+  if (process.platform !== 'win32') return 'Blockplan is open. Close it, then run this again.';
+  const r = spawnSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      '@(Get-Process Blockplan -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }).Count',
+    ],
+    { encoding: 'utf8' },
+  );
+  return r.status === 0 && r.stdout.trim() === '0'
+    ? 'Blockplan has no window open, but Windows still holds its folder. Restart the computer (Restart, not Shut down), then run this again before opening Blockplan.'
+    : 'Blockplan is open. Close it, then run this again.';
+};
 const swap = (from, to) => {
   // Move the old one aside first, so a failed copy never leaves half an app.
   const old = to + '.old';
@@ -22,7 +38,7 @@ const swap = (from, to) => {
     try {
       fs.renameSync(to, old);
     } catch {
-      stop('Blockplan is open. Close it, then run this again.');
+      stop(stuck());
     }
   fs.mkdirSync(path.dirname(to), { recursive: true });
   try {

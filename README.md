@@ -46,6 +46,12 @@ New blocks appear dashed on the map you already have, and you approve them there
 
 ![A rain gauge proposed on a finished weather station](docs/images/next/change.png)
 
+### Follow a big project
+
+**Focus** fades everything except what the current work changes and what that is wired to. **Needs you** lists every approval, question, failed test and cut-off agent, and takes you to it. Nothing on the map moves.
+
+![A 32-block project with only the blocks for the current work standing out](docs/images/next/focus.png)
+
 ### Test with real data
 
 A test puts data on one block and passes each block's real output down the wires. It stops where something breaks, and the log shows what every block got and gave. Claude suggests the tests, and **Add a test** takes one in your own words.
