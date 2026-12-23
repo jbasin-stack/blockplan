@@ -57,7 +57,7 @@ jobs:
           New-Item -ItemType Directory -Force (Split-Path $d) | Out-Null
           Copy-Item -Recurse . $d
           Set-Location $d
-          npm run install-app -- --here
+          npm run install-here
           $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Blockplan.lnk")
           if ($l.TargetPath -ne "$d\installed\current\Blockplan.exe") { throw "Wrong shortcut: $($l.TargetPath)" }
           $env:BLOCKPLAN_APP = $l.TargetPath

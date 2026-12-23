@@ -115,7 +115,7 @@ The installer starts Blockplan once to add the shortcuts. That start can be slow
 
 To update later, run `git pull`, `npm install` and `npm run install-app`, then open Blockplan again. On Windows each version gets its own folder, and old ones are removed once nothing uses them. To run it without installing, use `npm start`.
 
-To keep the app and the code in one folder, install with `npm run install-app -- --here`. The app goes in `installed`, and later installs remember that.
+To keep the app and the code in one folder, install with `npm run install-here`. The app goes in `installed`, and later installs remember that.
 
 ## How it works
 
